@@ -1,0 +1,93 @@
+"""Native account lifecycle using the existing session and household boundaries."""
+import hmac
+import secrets
+
+
+def handle(h, u, path, api):
+    if path == '/api/mobile/household-transfer' and h.command == 'POST':
+        return transfer(h, u, api)
+    if path != '/api/mobile/account' or h.command != 'DELETE':
+        return False
+    fail = api['Problem']
+    data = h.body()
+    if data.get('confirmation') != 'DELETE':
+        raise fail(400, 'Type DELETE to confirm permanent deletion of your personal data.')
+    password = data.get('password')
+    if not isinstance(password, str) or not 12 <= len(password) <= 128:
+        raise fail(400, 'Enter your current password.')
+    api['limit']('delete-account:' + u['user_id'], 5, 900)
+    with api['db']() as c:
+        c.execute('BEGIN IMMEDIATE')
+        row = c.execute('SELECT * FROM users WHERE id=?', (u['user_id'],)).fetchone()
+        if api['ops'].primary_admin(u, c):
+            raise fail(409, 'The protected main administrator cannot be deleted.')
+        if not hmac.compare_digest(api['pw'](password, row['salt']), row['password']):
+            raise fail(403, 'Your current password was not recognized.')
+        others = c.execute('SELECT id,home_role FROM users WHERE home_id=? AND id<>? AND approved=1 AND disabled=0 ORDER BY created', (u['home_id'], u['user_id'])).fetchall()
+        if others and u['home_role'] == 'admin' and not any(x['home_role'] == 'admin' for x in others):
+            raise fail(409, 'Another household administrator is required before deleting this account. Contact the administrator to transfer household ownership.')
+        uid = u['user_id']
+        if not others and c.execute('SELECT 1 FROM users WHERE home_id=? AND id<>? AND disabled=0 AND approved=0', (u['home_id'], uid)).fetchone():
+            raise fail(409, 'Review pending household join requests before deleting the only active household account.')
+        if others:
+            successor = next((x['id'] for x in others if x['home_role'] == 'admin'), others[0]['id'])
+            c.execute('UPDATE items SET user_id=? WHERE user_id=?', (successor, uid))
+            c.execute('UPDATE recipes SET owner_id=? WHERE owner_id=?', (successor, uid))
+        else:
+            c.execute('DELETE FROM items WHERE user_id=?', (uid,))
+            c.execute('DELETE FROM recipes WHERE home_id=?', (u['home_id'],))
+            c.execute('DELETE FROM home_locations WHERE home_id=?', (u['home_id'],))
+            c.execute('DELETE FROM activity WHERE home_id=?', (u['home_id'],))
+            c.execute('UPDATE homes SET name=?,join_code=? WHERE id=?', ('Deleted household', secrets.token_urlsafe(18), u['home_id']))
+        lists = [r['id'] for r in c.execute('SELECT id FROM grocery_lists WHERE user_id=?', (uid,))]
+        for lid in lists:
+            for table in ('grocery_lines', 'grocery_generations', 'grocery_plan_sources'):
+                c.execute('DELETE FROM ' + table + ' WHERE list_id=?', (lid,))
+        for table in ('sessions', 'imports', 'recipe_sources', 'user_settings', 'meal_plans', 'grocery_lists', 'medicine_records', 'medicine_cabinets', 'medicine_benefit_entries', 'medicine_benefit_profiles', 'admin_permissions'):
+            c.execute('DELETE FROM ' + table + ' WHERE user_id=?', (uid,))
+        c.execute('DELETE FROM personal_recipes WHERE owner_id=?', (uid,))
+        # Shared household records and audit signatures must survive account removal.
+        # A disabled anonymous row preserves their foreign keys without retaining login credentials.
+        shared = [r['body'] for r in c.execute('SELECT body FROM items WHERE user_id IN (SELECT id FROM users WHERE home_id=?)', (u['home_id'],))]
+        shared += [r['body'] for r in c.execute('SELECT body FROM recipes WHERE home_id=?', (u['home_id'],))]
+        shared += [r['body'] for r in c.execute('SELECT body FROM meal_plans WHERE user_id IN (SELECT id FROM users WHERE home_id=? AND id<>?)', (u['home_id'], uid))]
+        shared += [r['body'] for r in c.execute('SELECT l.body FROM grocery_lines l JOIN grocery_lists g ON g.id=l.list_id JOIN users owner ON owner.id=g.user_id WHERE owner.home_id=? AND owner.id<>?', (u['home_id'], uid))]
+        shared += [r['body'] for r in c.execute('SELECT body FROM personal_recipes WHERE owner_id IN (SELECT id FROM users WHERE home_id=? AND id<>?)', (u['home_id'], uid))]
+        media = c.execute('SELECT id FROM media WHERE user_id=?', (uid,)).fetchall()
+        removable = [r['id'] for r in media if not any('/media/' + r['id'] + '.jpg' in body for body in shared)]
+        for mid in removable:
+            c.execute('DELETE FROM media WHERE id=?', (mid,))
+        if others:
+            c.execute('UPDATE media SET user_id=? WHERE user_id=?', (successor, uid))
+        c.execute('UPDATE users SET name=?,salt=?,password=?,disabled=1,approved=0,role=? WHERE id=?', ('deleted_' + secrets.token_hex(12), secrets.token_hex(16), '', 'user', uid))
+    for mid in removable:
+        (api['MEDIA'] / (mid + '.jpg')).unlink(missing_ok=True)
+    h.send(200, {'ok': True, 'message': 'Account and personal records deleted. Shared records used by other household members and security audit history are retained.'})
+    return True
+
+
+def transfer(h, u, api):
+    fail = api['Problem']
+    d = h.body()
+    password = d.get('password')
+    if u['home_role'] != 'admin':
+        raise fail(403, 'Only a household administrator can transfer household ownership.')
+    if not isinstance(password, str) or not 12 <= len(password) <= 128:
+        raise fail(400, 'Enter your current password.')
+    api['limit']('transfer-home:' + u['user_id'], 5, 900)
+    with api['db']() as c:
+        c.execute('BEGIN IMMEDIATE')
+        owner = c.execute('SELECT * FROM users WHERE id=?', (u['user_id'],)).fetchone()
+        if owner['home_role'] != 'admin' or owner['disabled'] or not owner['approved']:
+            raise fail(403, 'Household ownership changed. Refresh before continuing.')
+        if api['ops'].primary_admin(u, c):
+            raise fail(409, 'The protected main administrator retains household administrator access.')
+        if not hmac.compare_digest(api['pw'](password, owner['salt']), owner['password']):
+            raise fail(403, 'Your current password was not recognized.')
+        target = c.execute('SELECT * FROM users WHERE id=? AND home_id=? AND id<>? AND approved=1 AND disabled=0', (d.get('id'), u['home_id'], u['user_id'])).fetchone()
+        if not target:
+            raise fail(404, 'Choose another approved member of your household.')
+        c.execute("UPDATE users SET home_role='admin' WHERE id=?", (target['id'],))
+        c.execute("UPDATE users SET home_role='member' WHERE id=?", (u['user_id'],))
+    h.send(200, {'ok': True})
+    return True

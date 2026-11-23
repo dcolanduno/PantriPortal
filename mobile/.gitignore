@@ -1,0 +1,8 @@
+.expo/
+dist/
+ios/
+android/
+*.jks
+*.keystore
+*.mobileprovision
+credentials.json

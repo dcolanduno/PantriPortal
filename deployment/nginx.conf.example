@@ -20,6 +20,8 @@ server {
     location = /features.css { try_files $uri =404; }
     location = /features.js { try_files $uri =404; }
     location = /home-sections.js { try_files $uri =404; }
+    location = /mobile-privacy.html { try_files $uri =404; }
+    location = /mobile-account.html { try_files $uri =404; }
     location = /index.html { try_files $uri =404; }
     location = /kitchen.css { try_files $uri =404; }
     location = /prescription-label.js { try_files $uri =404; }

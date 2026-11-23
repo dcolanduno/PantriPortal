@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.15.10'
+APP_VERSION='0.16.0'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -512,7 +512,7 @@ class Handler(BaseHTTPRequestHandler):
   for key,value in headers.items():self.send_header(key,value)
   self.end_headers();self.wfile.write(body)
  def static(self,p):
-  allowed={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/features.js':'features.js','/features.css':'features.css','/pantriportal.css':'pantriportal.css','/web-assets/assets/header-logo-dashboard.png':'web-assets/assets/header-logo-dashboard.png','/web-assets/assets/grim-recipe-transparent.png':'web-assets/assets/grim-recipe-transparent.png','/web-assets/assets/tomato-spinach-pasta.png':'web-assets/assets/tomato-spinach-pasta.png','/web-assets/assets/creamy-chicken-pasta.png':'web-assets/assets/creamy-chicken-pasta.png','/web-assets/assets/cheesy-spinach-omelet.jpg':'web-assets/assets/cheesy-spinach-omelet.jpg','/web-assets/assets/tomato-black-bean-skillet.jpg':'web-assets/assets/tomato-black-bean-skillet.jpg','/web-assets/assets/pea-cheese-pasta.jpg':'web-assets/assets/pea-cheese-pasta.jpg','/web-assets/assets/spinach-egg-bake.jpg':'web-assets/assets/spinach-egg-bake.jpg','/web-assets/assets/recipe-dish-default.svg':'web-assets/assets/recipe-dish-default.svg','/product-placeholder.svg':'product-placeholder.svg','/vendor/zxing-browser.min.js':'vendor/zxing-browser.min.js','/vendor/tesseract.min.js':'vendor/tesseract.min.js'}
+  allowed={'/mobile-privacy.html':'mobile-privacy.html','/mobile-account.html':'mobile-account.html','/':'index.html','/index.html':'index.html','/app.js':'app.js','/features.js':'features.js','/features.css':'features.css','/pantriportal.css':'pantriportal.css','/web-assets/assets/header-logo-dashboard.png':'web-assets/assets/header-logo-dashboard.png','/web-assets/assets/grim-recipe-transparent.png':'web-assets/assets/grim-recipe-transparent.png','/web-assets/assets/tomato-spinach-pasta.png':'web-assets/assets/tomato-spinach-pasta.png','/web-assets/assets/creamy-chicken-pasta.png':'web-assets/assets/creamy-chicken-pasta.png','/web-assets/assets/cheesy-spinach-omelet.jpg':'web-assets/assets/cheesy-spinach-omelet.jpg','/web-assets/assets/tomato-black-bean-skillet.jpg':'web-assets/assets/tomato-black-bean-skillet.jpg','/web-assets/assets/pea-cheese-pasta.jpg':'web-assets/assets/pea-cheese-pasta.jpg','/web-assets/assets/spinach-egg-bake.jpg':'web-assets/assets/spinach-egg-bake.jpg','/web-assets/assets/recipe-dish-default.svg':'web-assets/assets/recipe-dish-default.svg','/product-placeholder.svg':'product-placeholder.svg','/vendor/zxing-browser.min.js':'vendor/zxing-browser.min.js','/vendor/tesseract.min.js':'vendor/tesseract.min.js'}
   if p.startswith('/web-assets/assets/'):
    name=p.removeprefix('/web-assets/assets/')
    if re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',name):allowed[p]='web-assets/assets/'+name
@@ -539,8 +539,11 @@ class Handler(BaseHTTPRequestHandler):
   except (ValueError,UnicodeDecodeError):raise Problem(400,'The request is invalid or too large.')
  def user(self,required=True,admin=False):
   token=''
-  try:token=SimpleCookie(self.headers.get('Cookie',''))['pp_account'].value
-  except Exception:pass
+  authorization=self.headers.get('Authorization','')
+  if authorization.startswith('Bearer '):token=authorization[7:]
+  else:
+   try:token=SimpleCookie(self.headers.get('Cookie',''))['pp_account'].value
+   except Exception:pass
   with db() as c:u=c.execute('SELECT s.*,u.name,u.role,u.home_id,u.home_role,u.approved,u.disabled,h.name AS home_name,h.join_code FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN homes h ON h.id=u.home_id WHERE s.token=? AND expires>?',(hashlib.sha256(token.encode()).hexdigest(),time.time())).fetchone()
   if u and (not u['approved'] or u['disabled']):u=None
   self.actor=u
@@ -567,6 +570,8 @@ class Handler(BaseHTTPRequestHandler):
    return self.send(200,{'local_images':ready()})
   if p=='/api/me' and self.command=='GET':
    u=self.user(False);return self.send(200,{'name':u['name'],'role':u['role'],'permissions':sorted(ops.permissions(u)),'full_admin':ops.full_admin(u),'home_role':u['home_role'],'home_name':u['home_name'],'join_code':u['join_code'] if u['home_role']=='admin' else None,'csrf':u['csrf']} if u else {'name':None})
+  mobile_auth=p in ('/api/mobile/register','/api/mobile/login')
+  if mobile_auth:p=p.replace('/api/mobile/','/api/')
   if p in ('/api/register','/api/login') and self.command=='POST':
    limit('auth:'+ip,15,900);d=self.body();name=d.get('name','');password=d.get('password','')
    if not isinstance(name,str) or not re.fullmatch('[a-zA-Z0-9_.-]{3,40}',name) or not isinstance(password,str) or not 12<=len(password)<=128:raise Problem(400,'Use a 3–40 character username and a password of at least 12 characters.')
@@ -603,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
      uid=row['id'];role=row['role']
     token=secrets.token_urlsafe(32);csrf=secrets.token_urlsafe(24);c.execute('DELETE FROM sessions WHERE expires<?',(time.time(),));c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),uid,csrf,time.time()+30*86400))
    self.actor={'user_id':uid,'name':name,'role':role}
-   return self.send(200,{'name':name,'role':role,'permissions':sorted(ops.permissions(self.actor)),'home_role':home_role if p.endswith('register') else row['home_role'],'csrf':csrf},{'Set-Cookie':'pp_account='+token+'; Path=/'+COOKIE_SECURE+'; HttpOnly; SameSite=Strict; Max-Age=2592000'})
+   return self.send(200,{'name':name,'role':role,'permissions':sorted(ops.permissions(self.actor)),'home_role':home_role if p.endswith('register') else row['home_role'],'csrf':csrf,**({'session_token':token} if mobile_auth else {})},{'Set-Cookie':'pp_account='+token+'; Path=/'+COOKIE_SECURE+'; HttpOnly; SameSite=Strict; Max-Age=2592000'})
   if p=='/api/products' and self.command=='GET':
    limit('lookup:'+ip,30,60);code=q.get('barcode',[''])[0];query=q.get('q',[''])[0].strip();source=q.get('source',['food'])[0]
    if code and not re.fullmatch(r'\d{8,14}',code):raise Problem(400,'Enter an 8–14 digit barcode.')
@@ -614,11 +619,13 @@ class Handler(BaseHTTPRequestHandler):
   if p=='/api/logout' and self.command=='POST':
    with db() as c:c.execute('DELETE FROM sessions WHERE token=?',(u['token'],))
    return self.send(200,{'ok':True},{'Set-Cookie':'pp_account=; Path=/'+COOKIE_SECURE+'; HttpOnly; SameSite=Strict; Max-Age=0'})
+  import mobile_ops
+  if mobile_ops.handle(self,u,p,globals()):return
   if kitchen.handle(self,u,p,q):return
   if medicine.handle(self,u,p,q):return
   if p=='/api/home' and self.command=='GET':
    with db() as c:
-    members=c.execute('SELECT id,name,home_role,approved,created FROM users WHERE home_id=? ORDER BY approved DESC,created',(u['home_id'],)).fetchall()
+    members=c.execute("SELECT id,name,home_role,approved,created FROM users WHERE home_id=? AND NOT (disabled=1 AND password='') ORDER BY approved DESC,created",(u['home_id'],)).fetchall()
     events=c.execute('SELECT a.action,a.detail,a.created,u.name AS actor FROM activity a JOIN users u ON u.id=a.actor_id WHERE a.home_id=? ORDER BY a.created DESC LIMIT 20',(u['home_id'],)).fetchall()
    return self.send(200,{'name':u['home_name'],'home_role':u['home_role'],'join_code':u['join_code'] if u['home_role']=='admin' else None,'members':[dict(x) for x in members],'activity':[dict(x) for x in events]})
   if p=='/api/home/approve' and self.command=='POST':
