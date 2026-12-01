@@ -24,7 +24,7 @@ class AppTests(unittest.TestCase):
   server.RATE.clear();self.a=client();self.b=client()
   self.ua=self.register(self.a);self.ub=self.register(self.b)
  def test_health_reports_the_running_version_and_build(self):
-  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.2','build':server.release_build()})
+  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.3','build':server.release_build()})
  def call(self,c,path,method='GET',data=None,csrf='',status=200,origin=None):
   req=urllib.request.Request(self.base+path,method=method,data=json.dumps(data).encode() if data is not None else None,headers={'Content-Type':'application/json','Origin':origin or self.base,'X-CSRF-Token':csrf})
   try:r=c.open(req,timeout=20)
@@ -193,7 +193,37 @@ class AppTests(unittest.TestCase):
   self.assertEqual(recipe['yield'],'4')
   self.assertEqual(recipe['description'],'Season to taste.')
   self.assertEqual(recipe['image'],'https://example.org/recipe.jpg')
+  self.assertEqual(recipe['attribution'],{'name':'Pepperplate','logo':'/web-assets/assets/recipe-source-pepperplate.png'})
+  with self.a.open(self.base+recipe['attribution']['logo']) as response:
+   self.assertEqual(response.headers['Content-Type'],'image/png')
   self.assertEqual(self.call(self.b,'/api/recipes')['recipes'],[])
+ def test_recipe_attribution_resolves_legacy_url_and_leaves_manual_recipes_unbranded(self):
+  recipes=[{'name':'External stew','ingredients':['water'],'source_url':'https://www.allrecipes.com/recipe/1/'},
+           {'name':'Unknown soup','ingredients':['water'],'source_url':'https://recipes.example.net/soup'}]
+  self.call(self.a,'/api/recipes/import','POST',{'recipes':recipes,'visibility':'personal'},self.ua['csrf'],201)
+  rows={r['name']:r for r in self.call(self.a,'/api/recipes')['recipes']}
+  self.assertEqual(rows['External stew']['attribution'],{'name':'Allrecipes','logo':'/web-assets/assets/recipe-source-allrecipes.png'})
+  self.assertEqual(rows['Unknown soup']['attribution'],{'name':'recipes.example.net'})
+  self.assertIsNone(server.recipe_attribution({'source_provider':'created','source_url':recipes[0]['source_url']},server.recipe_sources_for_attribution()))
+
+ def test_public_recipe_import_reads_nested_jsonld_and_microdata(self):
+  url='https://www.allrecipes.com/recipe/example/'
+  markup=[
+   b"""<script type = 'application/ld+json'>{"mainEntity":{"@type":"Recipe","name":"Fixture soup","recipeIngredient":["water"],"recipeInstructions":["Boil water."]}}</script>""",
+   b"""<div itemscope itemtype="https://schema.org/Recipe"><h1 itemprop="name">Fixture soup</h1><p itemprop="recipeIngredient">water</p><p itemprop="recipeInstructions">Boil water.</p></div>"""
+  ]
+  for body in markup:
+   class Response(io.BytesIO):
+    status=200
+    headers={'Content-Type':'text/html; charset=utf-8'}
+    def geturl(self):return url
+   with patch.object(server,'validate_public_recipe_url',return_value=urllib.parse.urlsplit(url)),patch.object(server.urllib.request,'build_opener') as opener:
+    opener.return_value.open.return_value=Response(body)
+    recipe=server.import_recipe_url(url)
+   self.assertEqual(recipe['name'],'Fixture soup')
+   self.assertEqual(recipe['ingredients'],['water'])
+   self.assertEqual(recipe['instructions'],['Boil water.'])
+
  def test_static_allowlist(self):
   self.assertEqual(client().open(self.base+'/').status,200)
   self.call(client(),'/server.py',status=401)

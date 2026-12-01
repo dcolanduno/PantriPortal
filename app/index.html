@@ -53,16 +53,17 @@ button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:12
    <div id="recipe-guide-file" class="recipe-import-row">
     <label class="file-button primary">Choose export file<input type="file" id="recipe-file" accept=".json,.csv,.zip,.paprikarecipe,.paprikarecipes,.cookbook,.txt,.html,.htm,application/json,text/csv,application/zip,text/plain,text/html"></label>
    </div>
-   <div id="recipe-guide-link" class="recipe-import-row">
-    <input id="recipe-url" type="url" placeholder="https://…" aria-label="Public recipe page URL"><button class="primary" id="recipe-import-url" type="button">Import link</button>
-   </div>
+   <form id="recipe-guide-link" class="recipe-import-row">
+    <input id="recipe-url" type="url" placeholder="https://…" aria-label="Public recipe page URL"><button class="primary" id="recipe-import-url" type="submit">Import link</button>
+   </form>
    <div id="recipe-guide-paste" class="recipe-paste">
     <textarea id="recipe-paste-text" rows="7" aria-label="Recipe text" placeholder="Recipe title&#10;1 cup flour&#10;2 eggs&#10;&#10;Mix ingredients.&#10;Bake until golden."></textarea>
     <button class="primary" id="recipe-import-paste" type="button">Add pasted recipe</button>
+    <label class="file-button secondary">Read a recipe screenshot<input id="recipe-screenshot" type="file" accept="image/png,image/jpeg,image/webp"></label>
    </div>
   </li>
  </ol>
- <div class="recipe-guide-result"><p id="recipe-import-status" role="status"></p><button type="button" class="secondary" id="recipe-import-library" hidden>View my recipe library</button></div>
+ <div class="recipe-guide-result"><p id="recipe-import-status" role="status"></p><button type="button" class="secondary" id="recipe-import-library" hidden>View my recipe library</button><button type="button" class="secondary" id="recipe-import-fallback" hidden>Use copied recipe text</button></div>
 </section><div id="recipe-list"></div></div></section>
 <section class="section" id="recipe-detail"><div id="recipe-detail-content"></div></section>
 <section class="section" id="locations"><div class="panel"><div class="panel-head"><div><h3>Storage locations</h3><p class="sub">Add places around your home and keep them in sync for everyone.</p></div><button class="secondary" id="location-add">＋ Add an item</button></div><div class="location-manager"><h4>Add a storage location</h4><form id="location-form" class="location-form"><label class="form-field">Location name<input id="location-name" maxlength="80" required placeholder="e.g. Baking cupboard"></label><label class="form-field">For<select id="location-mode"><option value="kitchen">Kitchen inventory</option><option value="home">Home inventory</option></select></label><button class="primary" type="submit">＋ Add location</button></form><p id="location-status" role="status"></p><div id="custom-location-list"></div></div><h4 class="location-list-heading">Locations in this view</h4><div id="location-list" class="inventory-list"></div></div></section>

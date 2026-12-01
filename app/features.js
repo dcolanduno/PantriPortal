@@ -326,6 +326,7 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
  let recipeImportMethod='link';
  function updateRecipeGuide(method=recipeImportMethod){
   recipeImportMethod=method;
+  $('#recipe-import-fallback').hidden=true;
   const provider=recipeProviders.find(p=>p.id===$('#recipe-provider').value);
   const name=provider?.id&&provider.id!=='other'?provider.name:'your recipe service';
   const archive=provider&&recipeExportGuide[provider.id];
@@ -358,7 +359,7 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
  }
  function chooseRecipeProvider(){
   const provider=recipeProviders.find(p=>p.id===$('#recipe-provider').value);
-  updateRecipeGuide(provider?.bulk_export?'file':provider?.id==='anylist'?'paste':'link');
+  updateRecipeGuide(provider?.bulk_export?'file':['anylist','copyme','recipekeeper'].includes(provider?.id)?'paste':'link');
   $('#recipe-import-status').textContent='';
   $('#recipe-import-library').hidden=true;
  }
@@ -368,6 +369,9 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
   $('#recipe-import-library').hidden=true;
  };
  $('#recipe-provider').onchange=chooseRecipeProvider;
+ $('#recipe-import-fallback').onclick=()=>{
+  updateRecipeGuide('paste');$('#recipe-import-status').textContent='';$('#recipe-paste-text').focus();
+ };
  $('#recipe-import-library').onclick=()=>{
   goto('my-dashboard');
   $('#personal-recipe-heading').focus();
@@ -377,7 +381,7 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
  function renderSources(filter=''){const query=filter.trim().toLocaleLowerCase();const preferred=new Set(window.PantryUserSettings?.recipe_services||[]);
   const visible=recipeProviders.filter(p=>!query||(p.name+' '+p.method+' '+p.note).toLocaleLowerCase().includes(query))
    .sort((a,b)=>Number(preferred.has(b.id))-Number(preferred.has(a.id)));$('#recipe-source-cards').innerHTML=visible.map(p=>`<article class="source-card"><div class="source-card-head"><div><h4>${esc(p.name)}</h4><span class="source-status ${p.connected?'source-imported':''}">${p.connected?'Import history saved':preferred.has(p.id)?'Preferred service':'Import available'}</span></div><div>${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener">Visit service ↗</a>`:''} ${p.help?`<a href="${esc(p.help)}" target="_blank" rel="noopener">Export help ↗</a>`:''}</div></div><p><strong>${esc(p.method)}.</strong> ${esc(p.note)}</p><div class="source-card-foot">${p.connected?`${p.recipe_count||0} recipes added · ${p.last_import?'Last import '+new Date(p.last_import*1000).toLocaleDateString():'No date recorded'}`:'No imports recorded yet'}<button class="secondary" data-source-import="${esc(p.id)}">Start guided import</button>${p.connected?`<button class="link-button" data-source-remove="${esc(p.id)}">Clear history</button>`:''}</div></article>`).join('')||'<p>No services match that search.</p>'}
- function renderPersonalRecipes(){const rows=(window.PantryImportedRecipes||[]).filter(r=>r.owner===account?.name||r.visibility==='personal');$('#personal-recipe-list').innerHTML=rows.length?rows.map(r=>`<div class="account-row"><span><strong>${esc(r.name)}</strong> · ${esc(r.source||'Recipe import')} · ${r.visibility==='personal'?'Private':'Shared with household'}</span>${r.guided?`<button class="secondary" data-edit-guided="${esc(r.id)}">Edit recipe</button>`:''}<button class="secondary" data-plan-recipe="${esc(r.id)}">Plan meal</button><button class="secondary" data-recipe-remove="${esc(r.id)}">Remove</button></div>`).join(''):'<p class="empty">Your imported recipes will appear here. They stay private unless you choose to share them.</p>'}
+ function renderPersonalRecipes(){const rows=(window.PantryImportedRecipes||[]).filter(r=>r.owner===account?.name||r.visibility==='personal');$('#personal-recipe-list').innerHTML=rows.length?rows.map(r=>`<div class="account-row"><span><strong>${esc(r.name)}</strong> ${recipeSourceMark(r)} · ${r.visibility==='personal'?'Private':'Shared with household'}</span>${r.guided?`<button class="secondary" data-edit-guided="${esc(r.id)}">Edit recipe</button>`:''}<button class="secondary" data-plan-recipe="${esc(r.id)}">Plan meal</button><button class="secondary" data-recipe-remove="${esc(r.id)}">Remove</button></div>`).join(''):'<p class="empty">Your imported recipes will appear here. They stay private unless you choose to share them.</p>'}
  async function loadSettings(){if(!account)return;try{const d=await api('settings');window.PantryUserSettings=d.settings||{};const form=$('#user-settings-form');for(const key of profileFields)form.elements[key].value=d.settings[key]||'';
   providerChoices($('#profile-recipe-services'),recipeProviders,d.settings.recipe_services||[]);
   renderSources($('#recipe-source-search').value)}catch(e){showError('#settings-status',e)}}
@@ -388,7 +392,26 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
  $('#location-form').onsubmit=async e=>{e.preventDefault();if(!ensureAccount())return;const b=e.target.querySelector('[type=submit]'),status=$('#location-status');busy(b,true);status.textContent='';try{await api('locations','POST',{name:$('#location-name').value.trim(),mode:$('#location-mode').value});$('#location-name').value='';await loadLocations();toast('Storage location added for your household.')}catch(err){showError('#location-status',err)}finally{busy(b,false)}};
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-remove-location]');if(!b)return;busy(b,true);const query=new URLSearchParams({mode:b.dataset.removeLocation,name:b.dataset.locationName});try{await api('locations?'+query,'DELETE');await loadLocations();toast('Storage location removed.')}catch(err){showError('#location-status',err);await loadLocations()}finally{busy(b,false)}});
  $('#refresh-recipes').onclick=async()=>{await loadRecipes();toast('Recipe matches refreshed from your household stock.')};
- $('#recipe-import-url').onclick=async()=>{if(!ensureAccount())return;const input=$('#recipe-url'),status=$('#recipe-import-status');if(!input.value.trim()){status.textContent='Paste a public recipe link first.';return}busy($('#recipe-import-url'),true);$('#recipe-import-library').hidden=true;status.textContent='Reading the public recipe page…';try{const provider=$('#recipe-provider').value,visibility=$('#recipe-share-home').checked?'household':'personal';const d=await api('recipes/import-url','POST',{url:input.value.trim(),provider,visibility});input.value='';await loadRecipes();await loadSources();status.textContent='Added “'+d.recipe.name+'” to your '+(visibility==='personal'?'private':'household')+' recipe library.';$('#recipe-import-library').hidden=false}catch(e){status.textContent=e.message}finally{busy($('#recipe-import-url'),false)}};
+ $('#recipe-guide-link').onsubmit=async event=>{
+  event.preventDefault();
+  if(!ensureAccount())return;
+  const input=$('#recipe-url'),status=$('#recipe-import-status'),button=$('#recipe-import-url');
+  const url=input.value.trim();
+  if(!url){status.textContent='Paste a public recipe link first.';input.focus();return}
+  busy(button,true);$('#recipe-import-library').hidden=true;$('#recipe-import-fallback').hidden=true;
+  status.textContent='Reading the public recipe page…';
+  const provider=$('#recipe-provider').value,visibility=$('#recipe-share-home').checked?'household':'personal';
+  try{
+   const result=await api('recipes/import-url','POST',{url,provider,visibility});
+   input.value='';await loadRecipes();await loadSources();
+   status.textContent='Added “'+result.recipe.name+'” to your '+(visibility==='personal'?'private':'household')+' recipe library.';
+   $('#recipe-import-library').hidden=false;
+  }catch(error){
+   status.textContent=error.message;
+   if(recipeImportMethod==='link')$('#recipe-import-fallback').hidden=false;
+  }finally{busy(button,false)}
+ };
+
  function parseCSV(text){const rows=[];let row=[],cell='',quoted=false;for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){cell+='"';i++}else if(c==='"')quoted=false;else cell+=c}else if(c==='"')quoted=true;else if(c===','){row.push(cell);cell=''}else if(c==='\n'){row.push(cell);rows.push(row);row=[];cell=''}else if(c!=='\r')cell+=c}if(cell||row.length){row.push(cell);rows.push(row)}if(rows.length<2)return[];const headers=rows.shift().map(x=>x.trim().toLowerCase());return rows.filter(r=>r.some(Boolean)).map(r=>Object.fromEntries(headers.map((h,i)=>[h,r[i]||'']))).map(r=>({name:r.name||r.title||r.recipename||r['recipe name'],ingredients:r.ingredients||r.ingredient||r['recipe ingredients'],instructions:r.instructions||r.directions||r.method,url:r.url||r.source_url,source:r.source||r.website||'Recipe file',image:r.image||r.image_url||r.recipe_image||r.photo,totalTime:r.total_time||r.totaltime||r['total time'],prepTime:r.prep_time||r.preptime||r['prep time'],cookTime:r.cook_time||r.cooktime||r['cook time'],yield:r.yield||r.servings,category:r.category||r.recipe_category,cuisine:r.cuisine||r.recipe_cuisine,author:r.author,keywords:r.keywords,rating:r.rating||r.rating_value,ratingCount:r.rating_count||r.review_count}))}
  $('#recipe-file').onchange=async e=>{
   const input=e.target,file=input.files[0];
@@ -422,7 +445,67 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
   finally{input.value='';busy(input,false)}
  };
 
- $('#recipe-import-paste').onclick=async()=>{if(!ensureAccount())return;const raw=$('#recipe-paste-text').value.trim(),status=$('#recipe-import-status');$('#recipe-import-library').hidden=true;if(!raw){status.textContent='Paste a recipe first.';return}const sections=raw.split(/\n\s*\n/).map(s=>s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)).filter(s=>s.length),name=sections[0]?.[0]||'',ingredients=sections.length>1?sections[0].slice(1):[],instructions=sections.slice(1).flat();if(!name||!ingredients.length||!instructions.length){status.textContent='Use this format: title, ingredient lines, a blank line, then cooking steps.';return}const provider=$('#recipe-provider').value,visibility=$('#recipe-share-home').checked?'household':'personal';try{const d=await api('recipes/import','POST',{recipes:[{name,ingredients,instructions,source:'Pasted recipe'}],provider,visibility});$('#recipe-paste-text').value='';await loadRecipes();await loadSources();status.textContent=`Added “${d.recipes[0].name}” to your ${visibility==='personal'?'private':'household'} recipe library.`;$('#recipe-import-library').hidden=false}catch(err){status.textContent=err.message||'The recipe could not be imported.'}};
+ function parsePastedRecipe(raw){
+  const lines=raw.replace(/\r/g,'').trim().split('\n').map(line=>line.trim());
+  const name=lines.shift();
+  const headings={ingredient:'ingredients',ingredients:'ingredients',direction:'instructions',
+   directions:'instructions',instruction:'instructions',instructions:'instructions',method:'instructions',
+   preparation:'instructions',steps:'instructions',notes:'notes'};
+  const recipe={name,ingredients:[],instructions:[],notes:[]};
+  let part='ingredients',hasHeadings=false;
+  for(const line of lines){
+   if(!line)continue;
+   const heading=line.toLowerCase().replace(/:$/,'');
+   if(Object.hasOwn(headings,heading)){part=headings[heading];hasHeadings=true}
+   else recipe[part].push(line.replace(/^[-•]\s+/, ''));
+  }
+  if(!hasHeadings){
+   const blocks=lines.join('\n').trim().split(/\n\s*\n/);
+   recipe.ingredients=(blocks.shift()||'').split('\n').filter(Boolean);
+   recipe.instructions=blocks.flatMap(block=>block.split('\n')).filter(Boolean);
+  }
+  return recipe;
+ }
+ $('#recipe-screenshot').onchange=async event=>{
+  const input=event.target,file=input.files[0],status=$('#recipe-import-status');
+  if(!file)return;
+  if(!ensureAccount()){input.value='';return}
+  let worker;
+  busy(input,true);busy($('#recipe-import-paste'),true);
+  status.textContent='Reading the screenshot on this device…';
+  try{
+   if(file.size>16_000_000)throw new Error('Choose a screenshot smaller than 16 MB.');
+   await script('/vendor/tesseract.min.js','Tesseract');
+   worker=await Tesseract.createWorker('eng');
+   const result=await worker.recognize(file);
+   if(!result.data.text.trim())throw new Error('No recipe text was found. Try a clearer screenshot.');
+   const text=$('#recipe-paste-text');
+   text.value=[text.value.trim(),result.data.text.trim()].filter(Boolean).join('\n');
+   status.textContent='Review the text. Add Ingredients and Directions headings if needed, then save.';
+   text.focus();
+  }catch(error){status.textContent=error.message||'The screenshot could not be read.'}
+  finally{if(worker)worker.terminate().catch(()=>{});input.value='';busy(input,false);busy($('#recipe-import-paste'),false)}
+ };
+ $('#recipe-import-paste').onclick=async()=>{
+  if(!ensureAccount())return;
+  const input=$('#recipe-paste-text'),status=$('#recipe-import-status'),button=$('#recipe-import-paste');
+  $('#recipe-import-library').hidden=true;
+  const {name,ingredients,instructions,notes}=parsePastedRecipe(input.value);
+  if(!name||!ingredients.length||!instructions.length){
+   status.textContent='Add a title, the ingredients, and the cooking steps. Separate them with headings or a blank line.';
+   input.focus();return;
+  }
+  const provider=$('#recipe-provider').value,visibility=$('#recipe-share-home').checked?'household':'personal';
+  busy(button,true);status.textContent='Saving the recipe…';
+  try{
+   const result=await api('recipes/import','POST',{recipes:[{name,ingredients,instructions,description:notes.join('\n'),source:'Pasted recipe'}],provider,visibility});
+   input.value='';await loadRecipes();await loadSources();
+   status.textContent=`Added “${result.recipes[0].name}” to your ${visibility==='personal'?'private':'household'} recipe library.`;
+   $('#recipe-import-library').hidden=false;
+  }catch(error){status.textContent=error.message}
+  finally{busy(button,false)}
+ };
+
  function adminPage(){$$('.section').forEach(x=>x.classList.toggle('active',x.id==='admin'));$$('.nav button').forEach(x=>x.classList.toggle('active',x.id==='admin-nav'));$('#page-title').textContent='Product images';$('#page-sub').textContent='Check, repair, and review photos across saved inventories.'}
 let adminItems=[];
 async function loadAdminItems(){try{adminItems=(await api('admin/items')).items;$('#admin-results').innerHTML=adminItems.map(i=>{const photo=productPhoto(i.name,i.brand),image=i.image_generated&&photo?'':i.image,hasPhoto=!!(image||photo);return `<div class="admin-image-row"><img class="${hasPhoto?'':'photo-fallback'}" src="${esc(imageURL(image,i.category,i.name,i.brand))}" alt="${esc(i.brand?i.brand+' ':'')}${esc(i.name)}" data-product-image data-category="${esc(i.category||'')}"><div><strong>${esc(i.name)}</strong><small>${esc(i.owner||'')} · ${esc(i.brand||'')} · ${i.barcode?'Barcode '+esc(i.barcode):'No barcode'} · ${hasPhoto?'Product photo available':'Sample photo shown · product photo needed'}</small></div><button class="secondary" data-admin-image="${esc(uid(i))}">Find / replace photo</button><label class="file-button secondary">Upload photo<input type="file" accept="image/*" data-admin-upload="${esc(uid(i))}"></label><button class="secondary" data-admin-generate="${esc(uid(i))}">Generate New Image</button></div>`}).join('')||'<p>No signed-in users have saved inventory yet.</p>'}catch(e){showError('#admin-progress',e)}}

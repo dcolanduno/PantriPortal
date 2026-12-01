@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Modal, Text, View } from "react-native";
-import { request, type User } from "../api";
+import { Image, Modal, StyleSheet, Text, View } from "react-native";
+import { ORIGIN, request, type User } from "../api";
 import {
   Button,
   Card,
@@ -86,6 +86,7 @@ export default function Recipes({ user }: { user: User }) {
         .map((r) => (
           <Card key={r.id}>
             <Text style={s.h2}>{r.name}</Text>
+            <RecipeSource source={r.attribution} />
             <Text style={s.subtitle}>
               {r.visibility === "personal"
                 ? "Only you"
@@ -164,6 +165,20 @@ export default function Recipes({ user }: { user: User }) {
     </Page>
   );
 }
+function RecipeSource({ source }: { source?: { name: string; logo?: string } }) {
+  if (!source?.name) return null;
+  const localLogo = /^\/web-assets\/assets\/recipe-source-[a-z0-9]+\.png$/.test(source.logo || "");
+  return (
+    <View style={sourceStyles.row}>
+      {localLogo && <Image source={{ uri: ORIGIN + source.logo }} style={sourceStyles.logo} accessible={false} />}
+      <Text style={s.subtitle}>from {source.name}</Text>
+    </View>
+  );
+}
+const sourceStyles = StyleSheet.create({
+  row: { flexDirection: "row", alignItems: "center", gap: 6 },
+  logo: { width: 18, height: 18, resizeMode: "contain" },
+});
 function RecipeDetail({
   recipe: r,
   onClose,
@@ -177,6 +192,7 @@ function RecipeDetail({
   const steps = r.instructions || [];
   return (
     <Page title={r.name} description={r.description}>
+      <RecipeSource source={r.attribution} />
       <Button title="Close recipe" secondary onPress={onClose} />
       <Text style={s.h2}>Ingredients</Text>
       {(r.ingredients || []).map((i: any, n: number) => (

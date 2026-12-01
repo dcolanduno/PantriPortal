@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.19.2'
+APP_VERSION='0.19.3'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -191,7 +191,7 @@ def has_image(url):
 def recipe_from_data(d,url=''):
  if not isinstance(d,dict):return None
  typ=d.get('@type',[]);typ=[typ] if isinstance(typ,str) else typ
- if 'Recipe' not in typ:return None
+ if not isinstance(typ,list) or 'Recipe' not in typ:return None
  ingredients=d.get('recipeIngredient',[])
  if not isinstance(ingredients,list):ingredients=[]
  def instructions(value):
@@ -266,27 +266,49 @@ def validate_public_recipe_url(url):
   if not addresses or any(not a.is_global for a in addresses):raise ValueError()
  except Exception:raise Problem(400,'Enter a public HTTPS recipe page URL.')
  return p
+def recipe_json_nodes(markup):
+ for block in re.findall(r"""<script\b[^>]*\btype\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script\s*>""",markup,re.I|re.S):
+  try:root=json.loads(block)
+  except ValueError:
+   try:root=json.loads(html.unescape(block))
+   except ValueError:continue
+  stack=[root]
+  while stack:
+   node=stack.pop()
+   if isinstance(node,dict):
+    yield node
+    stack.extend(node[key] for key in ('@graph','mainEntity','recipe','itemListElement','item') if key in node)
+   elif isinstance(node,list):stack.extend(reversed(node))
+
 def import_recipe_url(url):
  p=validate_public_recipe_url(url);url=urllib.parse.urlunsplit((p.scheme,p.netloc,p.path,p.query,''))
  try:
   op=urllib.request.build_opener(PublicRedirect());req=urllib.request.Request(url,headers={'User-Agent':'PantriPortal/1.0 (+https://www.pantriportal.com)','Accept':'text/html,application/xhtml+xml'})
   with op.open(req,timeout=12) as res:
-   if res.status!=200 or 'text/html' not in res.headers.get('Content-Type','').lower():raise Problem(422,'That link did not return a public recipe page.')
-   raw=res.read(2_000_000).decode('utf-8','replace')
-  for block in re.findall(r'<script[^>]+type=[\"\']application/ld\+json[\"\'][^>]*>(.*?)</script\s*>',raw,re.I|re.S):
-   try:root=json.loads(html.unescape(block))
-   except Exception:continue
-   stack=root if isinstance(root,list) else [root]
-   while stack:
-    node=stack.pop(0)
-    if isinstance(node,dict):
-     parsed=recipe_from_data(node,url)
-     if parsed:return parsed
-     stack.extend(node.get('@graph',[]) if isinstance(node.get('@graph',[]),list) else [])
-    elif isinstance(node,list):stack.extend(node)
-  raise Problem(422,'This page does not publish recipe details in a format PantriPortal can import. Try a recipe export file instead.')
+   media_type=res.headers.get('Content-Type','').split(';',1)[0].strip().lower()
+   if res.status!=200 or media_type not in ('text/html','application/xhtml+xml'):
+    raise Problem(422,'Open an individual public recipe page, or paste the recipe text.')
+   page_url=res.geturl()
+   raw=res.read(4_000_000).decode('utf-8','replace')
+  for node in recipe_json_nodes(raw):
+   recipe=recipe_from_data(node,page_url)
+   if recipe and recipe['ingredients'] and recipe['instructions']:return recipe
+  try:legacy=parse_export_file(raw.encode(),'recipe.html')
+  except Problem as error:
+   if error.status!=422:raise
+   legacy=[]
+  for entry in legacy:
+   if '@type' not in entry and entry.get('ingredients') and entry.get('instructions'):
+    return recipe_from_data({'@type':'Recipe','name':entry['name'],'recipeIngredient':entry['ingredients'],
+     'recipeInstructions':entry['instructions'],'description':entry.get('description',''),'image':entry.get('image','')},page_url)
+  raise Problem(422,'No complete recipe was found on that page. Paste the recipe text or upload an export.')
+ except urllib.error.HTTPError as error:
+  if error.code in (401,403,429):raise Problem(422,'The provider did not share this page with PantriPortal. Copy the recipe text or upload an export.')
+  if error.code==404:raise Problem(422,'That recipe page was not found. Check the link or paste the recipe text.')
+  raise Problem(502,'The recipe page could not be reached. Paste the recipe text or try again.')
  except Problem:raise
- except Exception:raise Problem(502,'The recipe page could not be reached. You can import a recipe export file instead.')
+ except (OSError,ValueError):raise Problem(502,'The recipe page could not be reached. Paste the recipe text or try again.')
+
 
 def recipe_from_export_text(raw,filename):
  text=raw.decode('utf-8-sig','replace').replace('\r','');lines=[x.strip() for x in text.split('\n')]
@@ -338,22 +360,12 @@ def parse_export_file(raw,filename,max_recipes=500):
   if ext in ('.html','.htm') or b'<html' in content[:2048].lower():
    json_before=len(out)
    rawhtml=content.decode('utf-8','replace')
-   for block in re.findall(r'<script[^>]+type=[\"\']application/ld\+json[\"\'][^>]*>(.*?)</script\s*>',rawhtml,re.I|re.S):
-    try:node=json.loads(html.unescape(block))
-    except Exception:continue
-    nodes=node if isinstance(node,list) else [node]
-    stack=list(nodes)
-    while stack:
-     item=stack.pop(0)
-     if isinstance(item,dict):
-      if is_recipe_node(item):out.append(item)
-      stack.extend(item.get('@graph',[]) if isinstance(item.get('@graph'),list) else [])
-     elif isinstance(item,list):stack.extend(item)
+   out.extend(node for node in recipe_json_nodes(rawhtml) if is_recipe_node(node))
    if len(out)==json_before:
     class Microformat(HTMLParser):
      def __init__(self):super().__init__();self.active=[];self.data={'name':[],'ingredients':[],'instructions':[],'description':[],'image':[]}
      def handle_starttag(self,tag,attrs):
-      attrs=dict(attrs);classes=set((attrs.get('class') or '').split());field=next((k for k,names in {'name':('fn','p-name'),'ingredients':('ingredient','p-ingredient'),'instructions':('instructions','e-instructions'),'description':('summary','p-summary'),'image':('photo','u-photo')}.items() if classes.intersection(names)),None)
+      attrs=dict(attrs);classes=set((attrs.get('class') or '').split());classes.update((attrs.get('itemprop') or '').split());field=next((k for k,names in {'name':('fn','p-name','name'),'ingredients':('ingredient','p-ingredient','recipeIngredient'),'instructions':('instructions','e-instructions','recipeInstructions'),'description':('summary','p-summary'),'image':('photo','u-photo')}.items() if classes.intersection(names)),None)
       if field:self.active.append({'tag':tag,'field':field,'text':[],'depth':0,'value':attrs.get('src','') if field=='image' else ''})
       for frame in self.active:frame['depth']+=1
      def handle_data(self,data):
@@ -514,6 +526,30 @@ def recipe_providers():
   {'id':'other','name':'Other service or website','url':'','method':'Public recipe link, JSON/CSV file, or paste recipe details','note':'Works with public pages that expose Schema.org recipe data and compatible JSON/CSV exports.'}
  ]
  return [dict(provider,bulk_export=provider['id'] in ('pepperplate','paprika','cookbook')) for provider in providers]
+
+def recipe_attribution(recipe, providers):
+ provider_id=recipe.get('source_provider')
+ if provider_id=='created':return None
+ provider=providers.get(provider_id)
+ host=''
+ if not provider or not provider['url']:
+  url=recipe.get('source_url')
+  if isinstance(url,str):
+   try:host=(urllib.parse.urlsplit(url).hostname or '').removeprefix('www.')
+   except ValueError:pass
+  source=str(recipe.get('source') or '').casefold()
+  provider=next((p for p in providers.values() if p['domain'] and
+   (host==p['domain'] or host.endswith('.'+p['domain']))),None)
+  if not provider:provider=next((p for p in providers.values() if p['url'] and
+   source in (p['id'],p['name'].casefold())),None)
+ if provider and provider['url']:
+  return {'name':provider['name'],'logo':'/web-assets/assets/recipe-source-'+provider['id']+'.png'}
+ if host:return {'name':host}
+ return None
+
+def recipe_sources_for_attribution():
+ return {p['id']:dict(p,domain=(urllib.parse.urlsplit(p['url']).hostname or '').removeprefix('www.'))
+         for p in recipe_providers()}
 
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
@@ -710,6 +746,10 @@ class Handler(BaseHTTPRequestHandler):
     shared=c.execute('SELECT r.id,r.body,u.name AS owner FROM recipes r JOIN users u ON u.id=r.owner_id WHERE r.home_id=? ORDER BY r.created DESC',(u['home_id'],)).fetchall()
     personal=c.execute('SELECT r.id,r.body,u.name AS owner FROM personal_recipes r JOIN users u ON u.id=r.owner_id WHERE r.owner_id=? ORDER BY r.created DESC',(u['user_id'],)).fetchall()
    rows=[dict(json.loads(r['body']),id=r['id'],owner=r['owner'],visibility='household') for r in shared]+[dict(json.loads(r['body']),id=r['id'],owner=r['owner'],visibility='personal') for r in personal]
+   providers=recipe_sources_for_attribution()
+   for recipe in rows:
+    attribution=recipe_attribution(recipe,providers)
+    if attribution:recipe['attribution']=attribution
    return self.send(200,{'recipes':rows})
   if p=='/api/recipes/import-url' and self.command=='POST':
    d=self.body();url=d.get('url','');provider=d.get('provider','other');visibility=d.get('visibility','household')
@@ -723,7 +763,7 @@ class Handler(BaseHTTPRequestHandler):
     else:c.execute('INSERT INTO recipes(id,home_id,owner_id,body,created) VALUES(?,?,?,?,?)',(rid,u['home_id'],u['user_id'],json.dumps(recipe,ensure_ascii=False),time.time()))
     record_activity(c,u,None,'recipe_added',recipe['name'])
     c.execute("INSERT INTO recipe_sources(user_id,provider,status,last_import,recipe_count) VALUES(?,?,'import_only',?,1) ON CONFLICT(user_id,provider) DO UPDATE SET status='import_only',last_import=excluded.last_import,recipe_count=recipe_sources.recipe_count+1",(u['user_id'],provider,time.time()))
-   return self.send(201,{'recipe':dict(recipe,id=rid,owner=u['name'])})
+   return self.send(201,{'recipe':dict(recipe,id=rid,owner=u['name'],attribution=recipe_attribution(recipe,recipe_sources_for_attribution()))})
   if p=='/api/recipes/parse-export' and self.command=='POST':
    limit('recipe-export:'+u['user_id'],10,3600)
    filename,raw=decode_recipe_export(self.body(22_000_000))

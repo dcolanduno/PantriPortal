@@ -308,3 +308,32 @@ html [hidden]{display:none!important}
 }
 .service-picker-help p { margin: 4px 0; }
 .service-picker-help a { color: var(--green); }
+
+.recipe-source-mark {
+ display: inline-flex;
+ align-items: center;
+ gap: 6px;
+ max-width: 100%;
+ padding: 3px 7px;
+ margin-block: 3px;
+ border: 1px solid var(--line);
+ border-radius: 7px;
+ background: #f6f8f4;
+ color: var(--ink);
+ font-size: .8rem;
+ font-weight: 600;
+ line-height: 1.2;
+ vertical-align: middle;
+ overflow-wrap: anywhere;
+}
+.recipe-source-mark > img, .recipe-info .recipe-source-mark > img {
+ width: 18px;
+ height: 18px;
+ flex: 0 0 18px;
+ object-fit: contain;
+ border: 0;
+ padding: 0;
+ border-radius: 3px;
+}
+
+.recipe-source-mark > img[src$="recipe-source-marthastewart.png"] { width: 42px; flex-basis: 42px; }
