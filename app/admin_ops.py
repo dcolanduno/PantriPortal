@@ -28,6 +28,7 @@ FAMILIES={
  503:('PP-UNAVAILABLE','A required component is unavailable','A required model, database or runtime component is unavailable.','Run diagnostics. Check the installed dependencies, verified model files, data permissions and available memory.'),
 }
 SPECIAL={
+ 'PP-RECIPE-BLOCKED':{'status':422,'message':'The provider blocked direct import. Open the recipe and upload the saved page or paste the recipe text.','meaning':'The provider declined the server request.','checks':'Open the original recipe in a browser and save it as HTML, or copy the recipe text.'},
  'PP-RECOVERY-LINK':{'status':400,'message':'This account link has expired or is invalid.','meaning':'The link expired, was already used, or no longer matches an active account.','checks':'Request a fresh reset link or sign in and send another verification email. Use the most recent email.'},
  'PP-RECOVERY-MAIL':{'status':503,'message':'Recovery email could not be sent.','meaning':'The application could not deliver the email to its configured relay.','checks':'Check private PANTRY_SMTP settings, the TLS certificate, relay credentials and approved sender. Check relay delivery logs using the incident time.'},
  'PP-IMAGE':{'status':503,'message':'The local image generator is unavailable.','meaning':'The image job failed; existing saved images remain unchanged.','checks':'Check model readiness, available RAM and swap, dependency versions and the private service log. Retry the job after fixing the cause.'},

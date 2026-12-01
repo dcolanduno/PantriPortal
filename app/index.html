@@ -53,7 +53,7 @@ button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:12
    <div id="recipe-guide-file" class="recipe-import-row">
     <label class="file-button primary">Choose export file<input type="file" id="recipe-file" accept=".json,.csv,.zip,.paprikarecipe,.paprikarecipes,.cookbook,.txt,.html,.htm,application/json,text/csv,application/zip,text/plain,text/html"></label>
    </div>
-   <form id="recipe-guide-link" class="recipe-import-row">
+   <form id="recipe-guide-link" class="recipe-import-row" novalidate>
     <input id="recipe-url" type="url" placeholder="https://…" aria-label="Public recipe page URL"><button class="primary" id="recipe-import-url" type="submit">Import link</button>
    </form>
    <div id="recipe-guide-paste" class="recipe-paste">
@@ -63,7 +63,7 @@ button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:12
    </div>
   </li>
  </ol>
- <div class="recipe-guide-result"><p id="recipe-import-status" role="status"></p><button type="button" class="secondary" id="recipe-import-library" hidden>View my recipe library</button><button type="button" class="secondary" id="recipe-import-fallback" hidden>Use copied recipe text</button></div>
+ <div class="recipe-guide-result"><p id="recipe-import-status" role="status"></p><button type="button" class="secondary" id="recipe-import-library" hidden>View my recipe library</button><button type="button" class="secondary" id="recipe-import-fallback" hidden>Use copied recipe text</button><button type="button" class="secondary" id="recipe-import-saved-page" hidden>Import a saved web page</button></div>
 </section><div id="recipe-list"></div></div></section>
 <section class="section" id="recipe-detail"><div id="recipe-detail-content"></div></section>
 <section class="section" id="locations"><div class="panel"><div class="panel-head"><div><h3>Storage locations</h3><p class="sub">Add places around your home and keep them in sync for everyone.</p></div><button class="secondary" id="location-add">＋ Add an item</button></div><div class="location-manager"><h4>Add a storage location</h4><form id="location-form" class="location-form"><label class="form-field">Location name<input id="location-name" maxlength="80" required placeholder="e.g. Baking cupboard"></label><label class="form-field">For<select id="location-mode"><option value="kitchen">Kitchen inventory</option><option value="home">Home inventory</option></select></label><button class="primary" type="submit">＋ Add location</button></form><p id="location-status" role="status"></p><div id="custom-location-list"></div></div><h4 class="location-list-heading">Locations in this view</h4><div id="location-list" class="inventory-list"></div></div></section>
@@ -86,4 +86,4 @@ button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:12
 <div class="modal-backdrop" id="scan-modal"><div class="modal"><div class="modal-head"><h2>Add with your phone</h2><button class="close" data-close>✕</button></div><div class="scan-options"><button class="scan-option" id="barcode-option"><div class="emoji">▥</div><strong>Scan a barcode</strong><span>Enter a UPC/EAN to look up product details.</span></button><button class="scan-option" id="photo-option"><div class="emoji">▧</div><strong>Identify from photo</strong><span>Choose a picture of the product or its label.</span></button></div><div class="notice" id="scan-notice">This first draft demonstrates the flow. Live barcode and image recognition need a backend integration and API credentials.</div><div id="scan-fields" style="margin-top:14px"></div></div></div>
 <div class="toast" id="toast"></div>
 <footer class="app-version" aria-label="Application version">PantriPortal · <span id="app-version">Checking version…</span></footer>
-<script src="/bootstrap.js" defer></script></body></html>
+<script src="/bootstrap.js?v=0.19.4" defer></script></body></html>

@@ -24,7 +24,7 @@ class AppTests(unittest.TestCase):
   server.RATE.clear();self.a=client();self.b=client()
   self.ua=self.register(self.a);self.ub=self.register(self.b)
  def test_health_reports_the_running_version_and_build(self):
-  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.3','build':server.release_build()})
+  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.4','build':server.release_build()})
  def call(self,c,path,method='GET',data=None,csrf='',status=200,origin=None):
   req=urllib.request.Request(self.base+path,method=method,data=json.dumps(data).encode() if data is not None else None,headers={'Content-Type':'application/json','Origin':origin or self.base,'X-CSRF-Token':csrf})
   try:r=c.open(req,timeout=20)
@@ -223,6 +223,23 @@ class AppTests(unittest.TestCase):
    self.assertEqual(recipe['name'],'Fixture soup')
    self.assertEqual(recipe['ingredients'],['water'])
    self.assertEqual(recipe['instructions'],['Boil water.'])
+
+ def test_saved_martha_page_keeps_original_link_and_reports_provider_block(self):
+  url='https://www.marthastewart.com/recipe/example'
+  page=json.dumps({'@type':'Recipe','name':'Fixture pancakes','mainEntityOfPage':{'@id':url},
+    'recipeIngredient':['flour'],'recipeInstructions':['Cook the pancakes.']})
+  upload={'filename':'recipe.html','file':base64.b64encode(
+    f'<html><script type="application/ld+json">{page}</script></html>'.encode()).decode(),'provider':'marthastewart'}
+  self.call(self.a,'/api/recipes/import-export','POST',upload,self.ua['csrf'],201)
+  saved=self.call(self.a,'/api/recipes')['recipes'][0]
+  self.assertEqual(saved['source_url'],url)
+  self.assertEqual(saved['attribution']['name'],'Martha Stewart')
+  for code in (402,403):
+   error=urllib.error.HTTPError(url,code,'Access unavailable',{},None)
+   with patch.object(server,'validate_public_recipe_url',return_value=urllib.parse.urlsplit(url)),patch.object(server.urllib.request,'build_opener') as opener:
+    opener.return_value.open.side_effect=error
+    result=self.call(self.a,'/api/recipes/import-url','POST',{'url':url,'provider':'marthastewart'},self.ua['csrf'],422)
+   self.assertEqual(result['code'],'PP-RECIPE-BLOCKED')
 
  def test_static_allowlist(self):
   self.assertEqual(client().open(self.base+'/').status,200)

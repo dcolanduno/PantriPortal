@@ -1,6 +1,7 @@
 // Keep the old-address transfer page in control until inventory reaches the canonical site.
 (async function(){
  'use strict';
+ const assetVersion=document.currentScript?.src?.match(/[?&]v=([0-9.]+)/)?.[1];
  const versionLabel=document.getElementById('app-version');
  if(versionLabel){
   fetch('/api/health',{cache:'no-store'}).then(response=>response.ok?response.json():Promise.reject()).then(info=>{
@@ -12,7 +13,7 @@
  for(const name of ['mode-data.js','app.js','features.js','modes.js','admin.js','home-sections.js','kitchen.js','prescription-label.js','medicine.js','prescription-scan.js','medicine-benefits.js','navigation.js']){
   await new Promise((resolve,reject)=>{
    const script=document.createElement('script');
-   script.src='/'+name;script.onload=resolve;script.onerror=reject;
+   script.src='/'+name+(assetVersion?'?v='+assetVersion:'');script.onload=resolve;script.onerror=reject;
    document.head.append(script);
   });
  }

@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.19.3'
+APP_VERSION='0.19.4'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -192,6 +192,10 @@ def recipe_from_data(d,url=''):
  if not isinstance(d,dict):return None
  typ=d.get('@type',[]);typ=[typ] if isinstance(typ,str) else typ
  if not isinstance(typ,list) or 'Recipe' not in typ:return None
+ if not url:
+  page=d.get('mainEntityOfPage')
+  candidates=(d.get('url'),page.get('@id') if isinstance(page,dict) else page)
+  url=next((value for value in candidates if isinstance(value,str) and len(value)<=1500 and value.startswith('https://')),'')
  ingredients=d.get('recipeIngredient',[])
  if not isinstance(ingredients,list):ingredients=[]
  def instructions(value):
@@ -303,7 +307,7 @@ def import_recipe_url(url):
      'recipeInstructions':entry['instructions'],'description':entry.get('description',''),'image':entry.get('image','')},page_url)
   raise Problem(422,'No complete recipe was found on that page. Paste the recipe text or upload an export.')
  except urllib.error.HTTPError as error:
-  if error.code in (401,403,429):raise Problem(422,'The provider did not share this page with PantriPortal. Copy the recipe text or upload an export.')
+  if error.code in (401,402,403,429):raise Problem(422,'The provider blocked direct import. Open the recipe and upload the saved page or paste the recipe text.', 'PP-RECIPE-BLOCKED')
   if error.code==404:raise Problem(422,'That recipe page was not found. Check the link or paste the recipe text.')
   raise Problem(502,'The recipe page could not be reached. Paste the recipe text or try again.')
  except Problem:raise
@@ -519,7 +523,7 @@ def recipe_providers():
   {'id':'seriouseats','name':'Serious Eats','url':'https://www.seriouseats.com/','method':'Public recipe link or paste recipe details','note':'Import supported public recipe pages or paste recipe details.'},
   {'id':'tasteofhome','name':'Taste of Home','url':'https://www.tasteofhome.com/','method':'Public recipe link or paste recipe details','note':'Import supported public recipe pages or paste recipe details.'},
   {'id':'simplyrecipes','name':'Simply Recipes','url':'https://www.simplyrecipes.com/','method':'Public recipe link or paste recipe details','note':'Import supported public recipe pages or paste recipe details.'},
-  {'id':'marthastewart','name':'Martha Stewart','url':'https://www.marthastewart.com/','method':'Public recipe link or paste recipe details','note':'Import supported public recipe pages or paste recipe details.'},
+  {'id':'marthastewart','name':'Martha Stewart','url':'https://www.marthastewart.com/','method':'Public recipe link or paste recipe details','note':'If link import is blocked, open the recipe and save the web page as HTML, then upload it here.'},
   {'id':'tasty','name':'Tasty','url':'https://tasty.co/','method':'Public recipe link or paste recipe details','note':'Import supported public recipe pages or paste recipe details.'},
   {'id':'recipekeeper','name':'Recipe Keeper','url':'https://recipekeeperonline.com/','method':'Use a public source link, share a recipe, or import JSON/CSV','note':'Export options depend on your Recipe Keeper version. PantriPortal does not sign into the service.'},
   {'id':'cookbook','name':'CookBook','url':'https://cookbookmanager.com/','help':'https://help.cookbookmanager.com/en/article/how-do-i-bulk-export-or-back-up-all-of-my-recipes-1o6k9my/','method':'Upload your CookBook-format ZIP export or paste recipe details','note':'Export from Settings → Backup / Export recipes → CookBook. PantriPortal imports recipe records from the ZIP; account cloud sync is not available.'},

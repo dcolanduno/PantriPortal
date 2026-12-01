@@ -323,16 +323,20 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
   paprika:['Export your Paprika library','In Paprika, open Export Recipes in Settings (mobile) or File → Export (desktop). Select All Recipes and the Paprika Recipe Format.'],
   cookbook:['Export your CookBook library','Open CookBook, then go to Settings → Backup / Export recipes. Choose CookBook format and save the ZIP file.']
  };
- let recipeImportMethod='link';
+ let recipeImportMethod='link',savedRecipePage='';
  function updateRecipeGuide(method=recipeImportMethod){
   recipeImportMethod=method;
   $('#recipe-import-fallback').hidden=true;
+  $('#recipe-import-saved-page').hidden=true;
   const provider=recipeProviders.find(p=>p.id===$('#recipe-provider').value);
   const name=provider?.id&&provider.id!=='other'?provider.name:'your recipe service';
   const archive=provider&&recipeExportGuide[provider.id];
   let title,description;
   if(method==='file'){
-   [title,description]=archive||['Download a recipe export',`Open ${name} and choose its recipe export option if available. Save an export that PantriPortal supports, such as JSON, CSV or a compatible ZIP.`];
+   if(savedRecipePage){
+    title='Save the recipe page as HTML';
+    description='Open the recipe in your browser. Choose Save Page As in the browser menu, select Webpage, HTML only, and save the .html file.';
+   }else [title,description]=archive||['Download a recipe export',`Open ${name} and choose its recipe export option if available. Save an export that PantriPortal supports, such as JSON, CSV or a compatible ZIP.`];
   }else if(method==='paste'){
    title='Copy the recipe text';
    description=provider?.id==='anylist'
@@ -345,8 +349,10 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
     :`Open a public recipe on ${name} and copy its address from the browser.`;
   }
   $('#recipe-guide-step').innerHTML=`<strong>${esc(title)}</strong><p>${esc(description)}</p>`;
+  const openingSavedPage=method==='file'&&savedRecipePage;
   const help=method==='file'?provider?.help:provider?.id==='anylist'?'https://help.anylist.com/articles/send-recipe/':null;
   $('#recipe-guide-links').innerHTML=[
+   openingSavedPage?`<a href="${esc(savedRecipePage)}" target="_blank" rel="noopener">Open the original recipe ↗</a>`:
    provider?.url?`<a href="${esc(provider.url)}" target="_blank" rel="noopener">Open ${esc(provider.name)} ↗</a>`:'',
    help?`<a href="${esc(help)}" target="_blank" rel="noopener">Official instructions ↗</a>`:''
   ].join('');
@@ -358,6 +364,7 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
   }
  }
  function chooseRecipeProvider(){
+  savedRecipePage='';
   const provider=recipeProviders.find(p=>p.id===$('#recipe-provider').value);
   updateRecipeGuide(provider?.bulk_export?'file':['anylist','copyme','recipekeeper'].includes(provider?.id)?'paste':'link');
   $('#recipe-import-status').textContent='';
@@ -369,6 +376,9 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
   $('#recipe-import-library').hidden=true;
  };
  $('#recipe-provider').onchange=chooseRecipeProvider;
+ $('#recipe-import-saved-page').onclick=()=>{
+  updateRecipeGuide('file');$('#recipe-import-status').textContent='';$('#recipe-guide-links a')?.focus();
+ };
  $('#recipe-import-fallback').onclick=()=>{
   updateRecipeGuide('paste');$('#recipe-import-status').textContent='';$('#recipe-paste-text').focus();
  };
@@ -396,19 +406,33 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
   event.preventDefault();
   if(!ensureAccount())return;
   const input=$('#recipe-url'),status=$('#recipe-import-status'),button=$('#recipe-import-url');
-  const url=input.value.trim();
-  if(!url){status.textContent='Paste a public recipe link first.';input.focus();return}
-  busy(button,true);$('#recipe-import-library').hidden=true;$('#recipe-import-fallback').hidden=true;
+  const value=input.value.trim();
+  if(!value){status.textContent='Paste a public recipe link first.';input.focus();return}
+  let url;
+  try{
+   url=new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value)?value:'https://'+value);
+   if(url.protocol==='http:')url.protocol='https:';
+   if(url.protocol!=='https:'||url.username||url.password||!url.hostname.includes('.'))throw new Error();
+  }catch{
+   status.textContent='Enter the address of an individual public recipe page.';
+   input.focus();return;
+  }
+  savedRecipePage='';
+  busy(button,true);$('#recipe-import-library').hidden=true;$('#recipe-import-fallback').hidden=true;$('#recipe-import-saved-page').hidden=true;
   status.textContent='Reading the public recipe page…';
   const provider=$('#recipe-provider').value,visibility=$('#recipe-share-home').checked?'household':'personal';
   try{
-   const result=await api('recipes/import-url','POST',{url,provider,visibility});
+   const result=await api('recipes/import-url','POST',{url:url.href,provider,visibility});
    input.value='';await loadRecipes();await loadSources();
    status.textContent='Added “'+result.recipe.name+'” to your '+(visibility==='personal'?'private':'household')+' recipe library.';
    $('#recipe-import-library').hidden=false;
   }catch(error){
    status.textContent=error.message;
-   if(recipeImportMethod==='link')$('#recipe-import-fallback').hidden=false;
+   if(recipeImportMethod==='link'&&provider===$('#recipe-provider').value){
+    savedRecipePage=url.href;
+    $('#recipe-import-fallback').hidden=false;
+    $('#recipe-import-saved-page').hidden=false;
+   }
   }finally{busy(button,false)}
  };
 
