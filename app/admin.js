@@ -22,6 +22,22 @@
  $('.ops-workspace').append(images);
  document.body.insertAdjacentHTML('beforeend','<dialog id="ops-error-dialog" aria-labelledby="ops-error-title"><div class="modal-head"><h2 id="ops-error-title">Error reference</h2><button type="button" id="ops-error-close" aria-label="Close error reference">×</button></div><div id="ops-error-detail"></div></dialog>');
  document.body.insertAdjacentHTML('beforeend','<dialog id="ops-delete-dialog" aria-labelledby="ops-delete-title"><h3 id="ops-delete-title">Delete user</h3><p id="ops-delete-description"></p><p>Deletion permanently removes personal records and ends all sessions. Audit history and records shared with remaining active household members are retained. Deleting the only account in a household also removes that household&#39;s inventory and recipes.</p><form id="ops-user-delete-form"><label class="form-field">Type the account username<input name="confirmation" autocomplete="off" required></label><label class="form-field">Your administrator password<input name="password" type="password" autocomplete="current-password" required></label><p id="ops-delete-error" role="alert"></p><div class="ops-nav"><button class="danger-button">Delete user permanently</button><button type="button" class="secondary" id="ops-delete-cancel">Cancel</button></div></form></dialog>');
+ document.body.insertAdjacentHTML('beforeend',`<dialog id="ops-credential-dialog" aria-labelledby="ops-credential-title">
+  <h3 id="ops-credential-title"></h3><p id="ops-credential-description"></p>
+  <form id="ops-credential-form">
+   <div id="ops-credential-fields"></div>
+   <label class="form-field">Your administrator password<input name="administrator_password" type="password" autocomplete="current-password" minlength="12" maxlength="128" required></label>
+   <p id="ops-credential-error" class="form-error" role="alert"></p>
+   <div class="ops-nav"><button class="primary" id="ops-credential-submit"></button><button type="button" class="secondary" id="ops-credential-cancel">Cancel</button></div>
+  </form></dialog>`);
+ const credentialDialog=$('#ops-credential-dialog');
+ let credentialTarget=null;
+ $('#ops-credential-cancel').onclick=()=>credentialDialog.close();
+ credentialDialog.addEventListener('close',()=>{
+  $('#ops-credential-form').reset();
+  $('#ops-credential-fields').replaceChildren();
+  credentialTarget=null;
+ });
  const deleteDialog=$('#ops-delete-dialog');
  let deleteTarget=null;
  $('#ops-delete-cancel').onclick=()=>deleteDialog.close();
@@ -63,6 +79,7 @@
   $('#ops-nav').replaceChildren();$('#ops-view').replaceChildren();
   images.hidden=true;$('#admin-results').replaceChildren();
   if(deleteDialog.open)deleteDialog.close();
+  if(credentialDialog.open)credentialDialog.close();
   if($('#ops-error-dialog').open)$('#ops-error-dialog').close();
   if(host.classList.contains('active'))goto('dashboard');
  }
@@ -78,7 +95,7 @@
   }
   if(tab==='users'){
    const d=await api('admin/ops/users');
-   return view('<h3>Users and access</h3><p>Platform permissions are separate from household membership. Changes take effect on the next request.</p><label>Find an account<input id="ops-user-search" type="search" placeholder="Filter by account name"></label><div id="ops-user-list">'+d.users.map(u=>`<div class="ops-row" data-account-name="${esc(u.name)}"><div><strong>${esc(u.name)}</strong><p>${u.primary_admin?'Main administrator':esc(u.role)} · ${u.disabled?'Disabled':u.approved?'Active':'Waiting for household approval'} · ${esc(u.home||'')} · ${u.sessions} sessions</p><small>${u.permissions.length} admin permissions</small></div>${has('users.manage')?`<button class="secondary" data-ops-user="${esc(u.id)}">Edit access</button>`:''}</div>`).join('')+'</div>');
+   return view('<h3>Users and access</h3><p>Platform permissions are separate from household membership. Changes take effect on the next request.</p><label>Find an account<input id="ops-user-search" type="search" placeholder="Filter by account name"></label><div id="ops-user-list">'+d.users.map(u=>`<div class="ops-row" data-account-name="${esc(u.name)}"><div><strong>${esc(u.name)}</strong><p>${u.primary_admin?'Main administrator':esc(u.role)} · ${u.disabled?'Disabled':u.approved?'Active':'Waiting for household approval'} · ${esc(u.home||'')} · ${u.sessions} sessions</p><small>${u.permissions.length} admin permissions</small></div><button class="secondary" data-ops-user="${esc(u.id)}">${has('users.manage')?'Edit access':'View account'}</button></div>`).join('')+'</div>');
   }
   if(tab==='database'){
    const d=await api('admin/ops/database');return view(`<h3>Database and recovery</h3><p>SQLite ${esc(d.sqlite_version)} · ${esc(d.journal_mode)} · ${(d.database_bytes/1048576).toFixed(1)} MB database · ${(d.free_bytes/1073741824).toFixed(1)} GB free disk · ${d.media_files} private image files</p><div class="ops-table-wrap"><table><thead><tr><th>Table</th><th>Records</th></tr></thead><tbody>${Object.entries(d.tables).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('')}</tbody></table></div>${has('database.backup')&&info.full_admin?'<button class="primary" id="ops-backup">Create private recovery backup</button><p>A verified database snapshot, image files, and audit key are stored privately on the server. Credentials are never downloaded here. Restore requires private host access.</p>':''}${has('maintenance.manage')?'<button class="secondary" id="ops-cache-clear">Clear catalog response cache</button><p>Saved inventory, recipes and audit history are retained.</p>':''}`);
@@ -122,20 +139,25 @@
   $('#ops-content-list').innerHTML=d.records.map(r=>`<div class="ops-row" data-content-name="${esc((r.name+' '+r.owner).toLowerCase())}"><div><strong>${esc(r.name)}</strong><p>${esc(r.owner||'')} · ${esc(r.kind)}${r.home_section?' · '+esc(r.home_section):''}</p></div>${has('content.manage')?`<button class="secondary" data-ops-edit="${esc(r.id)}" data-kind="${esc(r.kind)}">Edit record</button>`:''}</div>`).join('')||'<p>No records</p>'}
  async function editRecord(id,kind){const d=await api('admin/ops/content/detail?'+new URLSearchParams({id,kind}));editing={id,kind,revision:d.revision};const sectionOptions=kind==='inventory'?(await api('home-sections')).sections:[];const keys=kind==='inventory'?['name','brand','category','location','unit','qty','notes','home_section','is_food','weight','bestBy','store','storage']:['name','description','ingredients','instructions','notes','time','prepTime','cookTime','totalTime','yield','category','cuisine','keywords','author'].filter(key=>!d.record.guided||!['ingredients','yield'].includes(key));$('#ops-content-editor').innerHTML='<h4>Edit saved record</h4><p>Only these fields are changed. A concurrent edit will prevent this save.</p><form id="ops-content-form" class="ops-form">'+keys.map(k=>k==='home_section'?`<label>Home section<select name="home_section"><option value="">Choose a Home section</option>${sectionOptions.map(s=>`<option value="${esc(s.id)}" ${d.record[k]===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select></label>`:k==='is_food'?`<label>Item belongs to<select name="is_food"><option value="true" ${d.record[k]!==false?'selected':''}>Kitchen</option><option value="false" ${d.record[k]===false?'selected':''}>Home inventory</option></select></label>`:`<label>${esc(k==='qty'?'Quantity':k.replaceAll('_',' '))}<textarea name="${k}">${esc(Array.isArray(d.record[k])?d.record[k].join('\n'):d.record[k]??'')}</textarea></label>`).join('')+'<button class="primary">Save record</button><button type="button" class="secondary" id="ops-edit-cancel">Cancel</button></form>'+(has('images.manage')?'<label class="file-button secondary">Upload replacement image<input type="file" accept="image/*" id="ops-content-photo"></label><p>Save text edits before replacing the image. The old image is retained.</p>':'');editing.original=Object.fromEntries(new FormData($('#ops-content-form')));$('#ops-content-editor').scrollIntoView({block:'start',behavior:'smooth'})}
  async function editUser(id){
-  const d=await api('admin/ops/users');
+  const [d,detail]=await Promise.all([api('admin/ops/users'),api('admin/ops/users/detail?'+new URLSearchParams({id}))]);
   const u=d.users.find(account=>account.id===id);
   if(!u)throw new Error('Account not found.');
-  editingUser=u;
+  editingUser={...u,current_user_id:d.current_user_id};
   const heading=`<a id="ops-back-users" href="#admin-center">← Back to users</a><h3>Account access for ${esc(u.name)}</h3>`;
-  if(u.primary_admin){
-   view(heading+'<p>The protected main administrator retains full access.</p>');
+  const rows=[['Account ID',u.id],['Created',new Date(u.created*1000).toLocaleString()],['Account status',u.disabled?'Disabled':u.approved?'Active':'Awaiting household approval'],['Platform role',u.role],['Household',detail.home||'None'],['Household role',u.home_role],['Active sessions',u.sessions]];
+  if(info.full_admin)rows.push(['Verified email',detail.email||'None']);
+  const accountDetails='<dl class="ops-user-details">'+rows.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')+'</dl>';
+  if(u.primary_admin||!has('users.manage')){
+   view(heading+accountDetails+(u.primary_admin?'<p>The protected main administrator manages their own credentials.</p>':''));
    return;
   }
   const actions=info.full_admin?`<div class="ops-user-actions"><h4>Account actions</h4><div class="ops-nav">
    <button type="button" class="secondary" id="ops-user-reset" ${u.recovery_verified&&d.mail_configured&&u.approved&&!u.disabled?'':'disabled'}>Send password reset email</button>
+   <button type="button" class="secondary" data-ops-credential="password" ${u.recovery_verified&&d.mail_configured?'':'disabled'}>Set new password</button>
+   <button type="button" class="secondary" data-ops-credential="email" ${d.mail_configured&&u.approved&&!u.disabled?'':'disabled'}>Verify new email</button>
    ${u.id!==d.current_user_id?'<button type="button" class="danger-button" id="ops-user-delete">Delete user</button>':''}
    </div><p>${!d.mail_configured?'Email delivery is unavailable.':u.recovery_verified?'Recovery email is verified.':'This user needs to verify a recovery email.'}</p></div>`:'';
-  view(heading+actions+`<form id="ops-user-form"><label>Role<select name="role" ${info.full_admin?'':'disabled'}>${['user','author','admin'].map(r=>`<option ${u.role===r?'selected':''}>${r}</option>`).join('')}</select></label><p>Authors identify recipe contributors. Admin tools require explicit permissions. An administrator has all permissions by default; Deny removes individual abilities.</p>${info.full_admin?`<div class="ops-table-wrap"><table><thead><tr><th>Permission</th><th>Default</th><th>Allow</th><th>Deny</th></tr></thead><tbody>${Object.entries(info.permission_labels).map(([key,label])=>`<tr><td>${esc(label)}<br><small>${esc(key)}</small></td>${['default','allow','deny'].map(mode=>`<td><input aria-label="${esc(label+' '+mode)}" type="radio" name="perm-${key}" value="${mode}" ${mode===(u.deny.includes(key)?'deny':u.allow.includes(key)?'allow':'default')?'checked':''}></td>`).join('')}</tr>`).join('')}</tbody></table></div>`:''}<label class="checkbox-row"><input type="checkbox" name="disabled" ${u.disabled?'checked':''}> Disable account access</label><label class="checkbox-row"><input type="checkbox" name="revoke"> Sign out all sessions for this account</label><button class="primary">Save account access</button></form>`);
+  view(heading+actions+accountDetails+`<form id="ops-user-form">${info.full_admin?`<label class="form-field">Username<input name="name" value="${esc(u.name)}" minlength="3" maxlength="40" required></label>`:''}<label>Role<select name="role" ${info.full_admin?'':'disabled'}>${['user','author','admin'].map(r=>`<option ${u.role===r?'selected':''}>${r}</option>`).join('')}</select></label><p>Authors identify recipe contributors. Admin tools require explicit permissions. An administrator has all permissions by default; Deny removes individual abilities.</p>${info.full_admin?`<div class="ops-table-wrap"><table><thead><tr><th>Permission</th><th>Default</th><th>Allow</th><th>Deny</th></tr></thead><tbody>${Object.entries(info.permission_labels).map(([key,label])=>`<tr><td>${esc(label)}<br><small>${esc(key)}</small></td>${['default','allow','deny'].map(mode=>`<td><input aria-label="${esc(label+' '+mode)}" type="radio" name="perm-${key}" value="${mode}" ${mode===(u.deny.includes(key)?'deny':u.allow.includes(key)?'allow':'default')?'checked':''}></td>`).join('')}</tr>`).join('')}</tbody></table></div>`:''}<label class="checkbox-row"><input type="checkbox" name="disabled" ${u.disabled?'checked':''}> Disable account access</label><label class="checkbox-row"><input type="checkbox" name="revoke"> Sign out all sessions for this account</label><button class="primary">Save account access</button></form>`);
  }
  async function sections(){const d=await api('admin/ops/sections');view('<h3>Customize Home inventory</h3><p>Create your own sections for clothing, tools, medicines, supplies, or any other home inventory. Renaming and archiving keep saved items intact. Archived sections remain visible for existing items.</p>'+d.sections.map(s=>`<div class="ops-row"><div><strong>${esc(s.icon)} ${esc(s.name)}</strong><p>${esc(s.description)}</p><small>Order ${s.position} · ${s.archived?'Archived':'Active'}</small></div>${has('content.manage')?`<button class="secondary" data-ops-section="${esc(s.id)}">Edit section</button>`:''}</div>`).join('')+(has('content.manage')?'<button class="primary" id="ops-new-section">Create Home inventory section</button><div id="ops-section-editor"></div>':''))}
  async function sectionEditor(id){const d=await api('admin/ops/sections');const s=d.sections.find(s=>s.id===id)||{name:'',description:'',icon:'🏠',position:d.sections.length,archived:false};sectionEditing=id||null;$('#ops-section-editor').innerHTML=`<h4>${id?'Edit section':'Create section'}</h4><form id="ops-section-form" class="ops-form"><label>Section name<input name="name" maxlength="80" required value="${esc(s.name)}"></label><label>Icon<select name="icon">${['🏠','🧴','🧹','👕','🛠','🩹','📦','👟','🔌','🪴','🧵'].map(icon=>`<option ${icon===s.icon?'selected':''}>${icon}</option>`).join('')}</select></label><label>Description<textarea name="description" maxlength="500">${esc(s.description)}</textarea></label><label>Display order<input name="position" type="number" min="0" max="1000" value="${s.position}"></label><label class="checkbox-row"><input name="archived" type="checkbox" ${s.archived?'checked':''}> Archive this section</label><button class="primary">Save section</button></form>`}
@@ -149,6 +171,20 @@
    if(user)return await editUser(user.dataset.opsUser);
    if(e.target.id==='ops-back-users'){
     e.preventDefault();await show('users');$('#ops-user-search').focus();return;
+   }
+   const credential=e.target.closest('[data-ops-credential]');
+   if(credential){
+    const action=credential.dataset.opsCredential;
+    credentialTarget={action,id:editingUser.id};
+    const password=action==='password';
+    $('#ops-credential-title').textContent=(password?'Set new password for ':'Verify a new email for ')+editingUser.name;
+    $('#ops-credential-description').textContent=password?'This ends all of the user’s sessions and sends a notification to their verified email.':'The new address must be verified before it can be used for sign-in and recovery.';
+    $('#ops-credential-fields').innerHTML=password
+     ?'<label class="form-field">New password<input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><label class="form-field">Confirm new password<input type="password" name="confirmation" autocomplete="new-password" minlength="12" maxlength="128" required></label>'
+     :'<label class="form-field">New email address<input type="email" name="email" autocomplete="email" maxlength="254" required></label>';
+    $('#ops-credential-submit').textContent=password?'Change password':'Send verification email';
+    $('#ops-credential-error').textContent='';
+    credentialDialog.showModal();return;
    }
    if(e.target.id==='ops-user-delete'){
     deleteTarget=editingUser;
@@ -196,11 +232,21 @@
     await show('users');
     status(result.message);
    }
-   else if(f.id==='ops-user-form'){const d={id:editingUser.id,disabled:f.elements.disabled.checked,revoke_sessions:f.elements.revoke.checked};if(info.full_admin){d.role=f.elements.role.value;d.allow=[];d.deny=[];for(const key of Object.keys(info.permission_labels)){const value=f.elements['perm-'+key].value;if(value!=='default')d[value].push(key)}}await api('admin/ops/users','PATCH',d);await bridge.refresh();await open('users');status('Account access saved.')}
+   else if(f.id==='ops-credential-form'){
+    const {id,action}=credentialTarget,data=Object.fromEntries(new FormData(f));
+    $('#ops-credential-error').textContent='';
+    if(action==='password'&&data.password!==data.confirmation)throw new Error('The new passwords do not match.');
+    delete data.confirmation;
+    const result=await api('admin/ops/users/'+action,'POST',{id,...data});
+    credentialDialog.close();
+    if(action==='password'&&id===editingUser.current_user_id){location.reload();return;}
+    status(result.message);
+   }
+   else if(f.id==='ops-user-form'){const d={id:editingUser.id,disabled:f.elements.disabled.checked,revoke_sessions:f.elements.revoke.checked};if(info.full_admin){d.name=f.elements.name.value.trim();d.role=f.elements.role.value;d.allow=[];d.deny=[];for(const key of Object.keys(info.permission_labels)){const value=f.elements['perm-'+key].value;if(value!=='default')d[value].push(key)}}await api('admin/ops/users','PATCH',d);await bridge.refresh();await open('users');status('Account access saved.')}
    else if(f.id==='ops-content-form'){const changes=Object.fromEntries(Array.from(new FormData(f)).filter(([key,value])=>editing.original[key]!==value));if(!Object.keys(changes).length)return status('No fields changed.');if('qty' in changes)changes.qty=Number(changes.qty);if('is_food' in changes)changes.is_food=changes.is_food==='true';for(const key of ['ingredients','instructions'])if(key in changes)changes[key]=changes[key].split('\n').filter(line=>line.trim());await api('admin/ops/content','PATCH',{id:editing.id,kind:editing.kind,revision:editing.revision,changes});await content(contentKind,contentOffset);$('#ops-content-editor').innerHTML='';status('Saved record updated.');await bridge.refresh()}
    else if(f.id==='ops-section-form'){const d=Object.fromEntries(new FormData(f));d.position=Number(d.position);d.archived=f.elements.archived.checked;if(sectionEditing)d.id=sectionEditing;await api('admin/ops/sections',sectionEditing?'PUT':'POST',d);window.dispatchEvent(new Event('pantry-sections-updated'));await sections();status('Home inventory section saved.')}
    else if(f.classList.contains('ops-integration')){await api('admin/ops/integrations','PUT',{provider:f.dataset.provider,enabled:f.elements.enabled.checked,notes:f.elements.notes.value});status('Recipe connection settings saved.')}
-  }catch(error){if(f.id==='ops-user-delete-form')$('#ops-delete-error').textContent=error.message;else failure(error)}finally{if(button)button.disabled=false}
+  }catch(error){if(f.id==='ops-user-delete-form')$('#ops-delete-error').textContent=error.message;else if(f.id==='ops-credential-form')$('#ops-credential-error').textContent=error.message;else failure(error)}finally{if(button)button.disabled=false}
  });
  function report(kind,error_class,filename,line){if(!bridge.current())return;let asset='unknown';try{asset=new URL(filename||'',location.href).pathname.split('/').pop()}catch{}api('telemetry','POST',{kind,error_class,asset,line:Number(line)||0}).catch(()=>{})}
  window.addEventListener('error',e=>{if(e.message)report('script',e.error?.name||'Error',e.filename,e.lineno)});window.addEventListener('unhandledrejection',e=>report('promise',e.reason?.name||'UnhandledRejection','',0));

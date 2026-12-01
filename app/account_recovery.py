@@ -33,6 +33,10 @@ def initialize(api):
             digest TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, salt TEXT NOT NULL,
             password TEXT NOT NULL, invite TEXT NOT NULL, setup TEXT NOT NULL, expires REAL NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS password_alerts(
+            reference TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            email TEXT NOT NULL, next_attempt REAL NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS pending_signups_expiry ON pending_signups(expires);
         CREATE INDEX IF NOT EXISTS recovery_email_lookup ON recovery_addresses(lower(email));
         CREATE INDEX IF NOT EXISTS recovery_links_user ON recovery_links(user_id, kind);
@@ -85,17 +89,61 @@ def deliver(email, kind, token):
     )
 
 
-def password_alert(api, email, reference):
+def change_password(c, api, uid, password, email, reference):
+    salt = secrets.token_hex(16)
+    c.execute('UPDATE users SET salt=?,password=? WHERE id=?', (salt, api['pw'](password, salt), uid))
+    c.execute('DELETE FROM sessions WHERE user_id=?', (uid,))
+    c.execute('DELETE FROM recovery_links WHERE user_id=?', (uid,))
+    c.execute('INSERT INTO password_alerts VALUES(?,?,?,?)', (reference, uid, email, time.time()))
+
+
+def password_alert(api, reference):
+    if not configured():
+        return
+    # Reserve the next attempt before connecting so concurrent workers cannot send the same alert.
+    with api['db']() as c:
+        c.execute('BEGIN IMMEDIATE')
+        row = c.execute('SELECT email FROM password_alerts WHERE reference=? AND next_attempt<=?',
+                        (reference, time.time())).fetchone()
+        if not row:
+            return
+        c.execute('UPDATE password_alerts SET next_attempt=? WHERE reference=?', (time.time() + 300, reference))
     try:
-        send_message(email, 'Your PantriPortal password changed',
+        send_message(row['email'], 'Your PantriPortal password changed',
                      'Your PantriPortal password was changed and existing sessions were signed out. '
-                     'If you did not make this change, use Forgot password on PantriPortal or contact support.',
+                     'If you did not expect this, use Forgot password on PantriPortal or contact support.',
                      reference)
     except (OSError, smtplib.SMTPException, ValueError, KeyError):
         api['ops'].append_event(action='recovery.alert_failed', code='PP-RECOVERY-MAIL',
-                                status=503, reference=reference, message='Password change alert could not be sent.')
-    finally:
-        MAIL_SLOTS.release()
+                                status=503, reference=reference, message='Password change alert delivery will be retried.')
+        return
+    with api['db']() as c:
+        c.execute('DELETE FROM password_alerts WHERE reference=?', (reference,))
+
+
+def dispatch_alert(api, reference):
+    if MAIL_SLOTS.acquire(blocking=False):
+        def attempt():
+            try:
+                password_alert(api, reference)
+            finally:
+                MAIL_SLOTS.release()
+        MAIL_POOL.submit(attempt)
+
+
+def retry_alerts(api):
+    def worker():
+        while True:
+            try:
+                with api['db']() as c:
+                    rows = c.execute('SELECT reference FROM password_alerts WHERE next_attempt<=? LIMIT 50',
+                                     (time.time(),)).fetchall()
+                for row in rows:
+                    dispatch_alert(api, row['reference'])
+            except Exception as error:
+                api['ops'].record_exception(error, secrets.token_hex(8))
+            time.sleep(60)
+    threading.Thread(target=worker, daemon=True, name='password-alerts').start()
 
 
 USERNAME = re.compile(r'[a-zA-Z0-9_.-]{3,40}')
@@ -304,14 +352,12 @@ def public(h, path, ip, api):
             require_unique_email(c, row['email'], problem, uid)
             c.execute("""INSERT INTO recovery_addresses VALUES(?,?)
                 ON CONFLICT(user_id) DO UPDATE SET email=excluded.email""", (uid, row['email']))
+            c.execute('DELETE FROM recovery_links WHERE user_id=?', (uid,))
         else:
-            salt = secrets.token_hex(16)
-            c.execute('UPDATE users SET salt=?,password=? WHERE id=?', (salt, api['pw'](password, salt), uid))
-            c.execute('DELETE FROM sessions WHERE user_id=?', (uid,))
-        c.execute('DELETE FROM recovery_links WHERE user_id=?', (uid,))
+            change_password(c, api, uid, password, row['email'], h.request_id)
         h.actor = {'user_id': uid, 'name': row['name']}
-    if kind == 'reset' and configured() and MAIL_SLOTS.acquire(blocking=False):
-        MAIL_POOL.submit(password_alert, api, row['email'], h.request_id)
+    if kind == 'reset':
+        dispatch_alert(api, h.request_id)
     h.send(200, {'message': 'Recovery email verified.' if kind == 'verify' else 'Password changed. Sign in with your new password.'})
     return True
 
@@ -366,3 +412,55 @@ def admin_reset(h, user, api):
     if not send(api, address['email'], 'reset', token, h.request_id):
         require_mail(problem, failed=True)
     h.send(202, {'id': uid, 'message': 'Password reset email sent to the verified recovery address.'})
+
+
+def admin_credentials(h, user, api, action):
+    problem, ops = api['Problem'], api['ops']
+    ops.require(user, 'users.manage')
+    if not ops.full_admin(user):
+        raise problem(403, 'A full administrator is required to manage account credentials.')
+    data = h.body()
+    uid, current = data.get('id'), data.get('administrator_password')
+    if not isinstance(uid, str) or not re.fullmatch(r'[a-f0-9]{32}', uid):
+        raise problem(400, 'Choose a valid account identifier.')
+    if not isinstance(current, str) or not 12 <= len(current) <= 128:
+        raise problem(400, 'Enter your current administrator password.')
+    api['limit']('admin-credentials:' + user['user_id'], 8, 900)
+    require_mail(problem)
+    with api['db']() as c:
+        c.execute('BEGIN IMMEDIATE')
+        actor = c.execute('SELECT * FROM users WHERE id=? AND approved=1 AND disabled=0', (user['user_id'],)).fetchone()
+        if not actor or not ops.full_admin(actor, c) or not hmac.compare_digest(api['pw'](current, actor['salt']), actor['password']):
+            raise problem(403, 'The administrator password or access was not accepted.')
+        row = c.execute("SELECT * FROM users WHERE id=? AND password<>''", (uid,)).fetchone()
+        if not row:
+            raise problem(404, 'Account not found.')
+        if ops.primary_admin(row, c):
+            raise problem(409, 'The protected main administrator manages their own credentials.')
+        if action == 'password':
+            password = data.get('password')
+            if not isinstance(password, str) or not 12 <= len(password) <= 128:
+                raise problem(400, 'Use a password of 12–128 characters.')
+            address = c.execute('SELECT email FROM recovery_addresses WHERE user_id=?', (uid,)).fetchone()
+            if not address:
+                raise problem(409, 'Verify an email address for this account before changing its password.')
+            change_password(c, api, uid, password, address['email'], h.request_id)
+        else:
+            email = data.get('email')
+            if not valid_email(email):
+                raise problem(400, 'Enter a valid recovery email address.')
+            if not row['approved'] or row['disabled']:
+                raise problem(409, 'Activate this account before sending an email verification link.')
+            require_unique_email(c, email, problem, uid)
+            token = issue(c, row, email, 'verify')
+        ops.append_event(user, h.command, '/api/admin/ops/users/' + action,
+                         'account.password_changed' if action == 'password' else 'account.email_verification_requested',
+                         target=uid, reference=h.request_id, c=c)
+    if action == 'password':
+        dispatch_alert(api, h.request_id)
+        h.send(200, {'id': uid, 'message': 'Password changed. Existing sessions ended and a notification was queued.'})
+    elif send(api, email, 'verify', token, h.request_id):
+        h.send(202, {'id': uid, 'message': 'Verification email sent. The current address stays active until the new address is verified.'})
+    else:
+        require_mail(problem, failed=True)
+    return True

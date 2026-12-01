@@ -89,3 +89,7 @@ Users enroll from **My dashboard → Manage recovery email** with their current 
 Initialization adds `pending_signups` and an email lookup index. Existing users and sessions keep access. Prompt users with no verified email to enroll under **My dashboard → Verify email for account recovery**. Ambiguous legacy email addresses require username sign-in until the accounts verify distinct addresses.
 
 Provision the private SMTP relay documented above before accepting new registrations. This release refuses signup when mail is unavailable. Unverified registrations create neither an account nor a session. A username is optional. Users open the single-use link and re-enter their signup password to activate the account. Household approval still applies to invited members. Verify a new account with a mailbox you control, then test username and email sign-in plus email password reset. Updated native builds require an email field in registration and use the same website verification link.
+
+## Administrator account credentials (0.18.1)
+
+Initialization adds the private `password_alerts` queue. Password changes commit the notification record alongside the password update and session revocation. A background worker retries mail failures and records `PP-RECOVERY-MAIL` for investigation. Back up the queue with the database and verify delivery with an isolated test account.

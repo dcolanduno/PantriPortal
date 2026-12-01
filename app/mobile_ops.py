@@ -66,7 +66,7 @@ def delete_account(h, u, api, *, administrator=False):
         for lid in lists:
             for table in ('grocery_lines', 'grocery_generations', 'grocery_plan_sources'):
                 c.execute('DELETE FROM ' + table + ' WHERE list_id=?', (lid,))
-        for table in ('sessions', 'imports', 'recipe_sources', 'user_settings', 'meal_plans', 'grocery_lists', 'medicine_records', 'medicine_cabinets', 'medicine_benefit_entries', 'medicine_benefit_profiles', 'recovery_links', 'recovery_addresses', 'admin_permissions'):
+        for table in ('sessions', 'imports', 'recipe_sources', 'user_settings', 'meal_plans', 'grocery_lists', 'medicine_records', 'medicine_cabinets', 'medicine_benefit_entries', 'medicine_benefit_profiles', 'recovery_links', 'recovery_addresses', 'password_alerts', 'admin_permissions'):
             c.execute('DELETE FROM ' + table + ' WHERE user_id=?', (uid,))
         c.execute('DELETE FROM personal_recipes WHERE owner_id=?', (uid,))
         # Shared household records and audit signatures must survive account removal.

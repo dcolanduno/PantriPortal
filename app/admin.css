@@ -88,3 +88,18 @@
 .ops-user-actions h4, .ops-user-actions p { margin: 0; }
 .ops-user-actions .ops-nav { margin: 10px 0; }
 #ops-delete-error { color: #9d2a2a; }
+
+.ops-user-details {
+ display: grid;
+ grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+ gap: 12px;
+ margin: 18px 0;
+}
+.ops-user-details > div {
+ padding: 10px 12px;
+ border: 1px solid var(--line);
+ border-radius: 8px;
+ overflow-wrap: anywhere;
+}
+.ops-user-details dt { color: var(--muted); font-size: .85rem; }
+.ops-user-details dd { margin: 4px 0 0; }

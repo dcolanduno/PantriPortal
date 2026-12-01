@@ -369,6 +369,17 @@ def handle(h,path,q,user,method_override=None):
    for row in rows:
     item=dict(row);item['primary_admin']=primary_admin(row,c);item['permissions']=sorted(permissions(row,c));override=c.execute('SELECT * FROM admin_permissions WHERE user_id=?',(row['id'],)).fetchone();item['allow']=json.loads(override['allow_json']) if override else [];item['deny']=json.loads(override['deny_json']) if override else [];users.append(item)
   h.send(200,{'users':users,'current_user_id':user['user_id'],'roles':['user','author','admin'],'mail_configured':_api.recovery.configured()});return True
+ if tail=='users/detail' and method=='GET':
+  require(user,'users.read')
+  target=q.get('id',[''])[0]
+  with _api.db() as c:
+   row=c.execute("SELECT u.id,u.name,u.role,u.created,u.approved,u.disabled,u.home_role,h.name AS home,a.email FROM users u LEFT JOIN homes h ON h.id=u.home_id LEFT JOIN recovery_addresses a ON a.user_id=u.id WHERE u.id=? AND length(u.password)>0",(target,)).fetchone()
+   if not row:raise _api.Problem(404,'Account not found.')
+   result=dict(row)
+   if not full_admin(user,c):result.pop('email')
+  h.send(200,result);return True
+ if tail in ('users/password','users/email') and method=='POST':
+  return _api.recovery.admin_credentials(h,user,vars(_api),tail.rsplit('/',1)[-1])
  if tail=='users' and method=='DELETE':
   require(user,'users.manage')
   if not full_admin(user):raise _api.Problem(403,'A full administrator is required to delete another account.')
@@ -380,7 +391,7 @@ def handle(h,path,q,user,method_override=None):
   with _api.db() as c:
    c.execute('BEGIN IMMEDIATE');old=c.execute('SELECT * FROM users WHERE id=? AND length(password)>0',(target,)).fetchone()
    if not old:raise _api.Problem(404,'Account not found.')
-   sensitive=any(k in d for k in ['role','allow','deny'])
+   sensitive=any(k in d for k in ['role','allow','deny','name'])
    if sensitive and not full_admin(user,c):raise _api.Problem(403,'Only a full administrator can change roles or fine-grained permissions.')
    role=d.get('role',old['role']);disabled=d.get('disabled',bool(old['disabled']))
    if not isinstance(role,str) or role not in DEFAULTS or not isinstance(disabled,bool):raise _api.Problem(400,'Choose a valid account role and access state.')
@@ -390,7 +401,13 @@ def handle(h,path,q,user,method_override=None):
    if primary_admin(old,c) and (role!='admin' or disabled or deny):raise _api.Problem(409,'The main administrator cannot be disabled, demoted or have permissions denied.')
    # Anyone who can suspend accounts must not be able to disable a more privileged administrator.
    if not full_admin(user,c) and (old['role']=='admin' or permissions(old,c)-permissions(user,c)):raise _api.Problem(403,'Only a full administrator can change a more privileged account.')
-   c.execute('UPDATE users SET role=?,disabled=? WHERE id=?',(role,int(disabled),target))
+   name=d.get('name',old['name'])
+   if name!=old['name']:
+    if primary_admin(old,c):raise _api.Problem(409,'The protected main administrator cannot be renamed.')
+    if not isinstance(name,str) or not _api.recovery.USERNAME.fullmatch(name):raise _api.Problem(400,'Use a 3–40 character username.')
+    name=name.lower()
+    if name=='dcolanduno' or c.execute('SELECT 1 FROM users WHERE name=? AND id<>?',(name,target)).fetchone():raise _api.Problem(409,'That username is reserved or already taken.')
+   c.execute('UPDATE users SET name=?,role=?,disabled=? WHERE id=?',(name,role,int(disabled),target))
    c.execute('INSERT OR REPLACE INTO admin_permissions VALUES(?,?,?)',(target,json.dumps(sorted(set(allow))),json.dumps(sorted(set(deny)))))
    administrators=c.execute("SELECT * FROM users WHERE role='admin' AND disabled=0 AND approved=1").fetchall()
    if not any(full_admin(r,c) for r in administrators):raise _api.Problem(409,'Keep at least one enabled administrator with full permissions.')
