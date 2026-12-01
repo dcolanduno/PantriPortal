@@ -2,32 +2,71 @@
  'use strict';
  const bridge=window.PantryAdminBridge,api=bridge.api;
  const link=document.createElement('link');link.rel='stylesheet';link.href='/admin.css';document.head.append(link);
- const panels=[['overview','Admin dashboard','health.read'],['users','Users and permissions','users.read'],['content','Inventory and recipes','content.read'],['sections','Home inventory sections','content.read'],['integrations','Recipe connections','integrations.read'],['diagnostics','Health diagnostics','health.read'],['database','Database and recovery','database.read'],['metrics','Activity metrics','audit.read'],['logs','Activity and error logs','audit.read'],['errors','Error reference and Word guide','audit.read'],['images','Image checks and repairs','images.manage']];
+ const groups=[
+  ['Workspace',[['overview','Overview'],['users','Users and permissions','users.read']]],
+  ['Content',[['content','Inventory and recipes','content.read'],['sections','Home inventory sections','content.read'],['integrations','Recipe connections','integrations.read'],['images','Image checks and repairs','images.manage']]],
+  ['Operations',[['diagnostics','Health diagnostics','health.read'],['database','Database and recovery','database.read'],['metrics','Activity metrics','audit.read'],['logs','Activity and error logs','audit.read'],['errors','Error reference and guide','audit.read']]]
+ ];
  let grants=[],info=null,offset=0,filter={},editing=null,editingUser=null,sectionEditing=null,contentKind='inventory',contentQuery='',contentOffset=0;
- const host=document.createElement('section');host.id='admin-center';host.className='section';host.innerHTML='<div class="panel"><h2>Administration</h2><p>Maintain Pantri Portal, review activity, and troubleshoot problems.</p><nav id="ops-nav" class="ops-nav" aria-label="Administration tools"></nav><p id="ops-status" role="status" aria-live="polite"></p><div id="ops-view"></div></div>';$('.main').append(host);
- const legacyUsers=$('#admin-users'),legacyRecipes=$('#admin-recipes');legacyUsers.hidden=true;legacyUsers.previousElementSibling.hidden=true;legacyRecipes.hidden=true;legacyRecipes.previousElementSibling.hidden=true;legacyRecipes.previousElementSibling.previousElementSibling.hidden=true;
- $('#admin .panel').insertAdjacentHTML('afterbegin','<button class="secondary" data-ops-tab="overview">Back to admin dashboard</button>');
- const personal=document.createElement('div');personal.className='panel';personal.id='ops-personal-links';personal.hidden=true;$('#my-dashboard').prepend(personal);
+ const host=document.createElement('section');
+ host.id='admin-center';
+ host.className='section';
+ host.innerHTML='<div class="ops-layout"><nav id="ops-nav" aria-label="Administration sections"></nav><div class="panel ops-workspace"><p id="ops-status" role="status" aria-live="polite"></p><div id="ops-view"></div></div></div>';
+ $('.main').append(host);
+ const images=$('#admin');
+ const legacyUsers=$('#admin-users'),legacyRecipes=$('#admin-recipes');
+ legacyUsers.hidden=true;legacyUsers.previousElementSibling.hidden=true;
+ legacyRecipes.hidden=true;legacyRecipes.previousElementSibling.hidden=true;legacyRecipes.previousElementSibling.previousElementSibling.hidden=true;
+ images.classList.remove('section');
+ images.hidden=true;
+ $('.ops-workspace').append(images);
  document.body.insertAdjacentHTML('beforeend','<dialog id="ops-error-dialog" aria-labelledby="ops-error-title"><div class="modal-head"><h2 id="ops-error-title">Error reference</h2><button type="button" id="ops-error-close" aria-label="Close error reference">×</button></div><div id="ops-error-detail"></div></dialog>');
  $('#ops-error-close').onclick=()=>$('#ops-error-dialog').close();
  function has(p){return grants.includes(p)}
  function status(text){$('#ops-status').textContent=text}
  function view(html){$('#ops-view').innerHTML=html;status('')}
- function button(label,tab){return `<button class="secondary" data-ops-tab="${tab}">${esc(label)}</button>`}
  function failure(error){status(error.message||String(error))}
  async function open(tab='overview'){
   try{
    info=await api('admin/ops/overview');grants=info.permissions;
    $$('.section').forEach(x=>x.classList.toggle('active',x===host));$$('.nav button').forEach(b=>b.classList.toggle('active',b.id==='admin-nav'));
-   $('#page-title').textContent='Administration';$('#page-sub').textContent='Your tools for maintaining Pantri Portal.';
-   $('#ops-nav').innerHTML=panels.filter(p=>p[0]==='overview'||has(p[2])).map(p=>`<button class="secondary ${p[0]===tab?'selected':''}" data-ops-tab="${p[0]}">${esc(p[1])}</button>`).join('');
-   status('Loading…');await show(tab);
+   $('#page-title').textContent='Administration';
+   $('#page-sub').textContent='Manage accounts, content, and site operations.';
+   const restoreNavFocus=$('#ops-nav').contains(document.activeElement);
+   $('#ops-nav').innerHTML=groups.map(([title,sections])=>{
+    const items=sections.filter(([, ,permission])=>!permission||has(permission));
+    return items.length?`<div class="ops-nav-group"><h2>${esc(title)}</h2>${items.map(([id,label])=>
+     `<button type="button" data-ops-tab="${id}" ${id===tab?'aria-current="page"':''}>${esc(label)}</button>`).join('')}</div>`:'';
+   }).join('');
+   if(restoreNavFocus)$('#ops-nav [aria-current=page]')?.focus();
+   images.hidden=tab!=='images';
+   $('#ops-view').hidden=tab==='images';
+   $('#ops-view').replaceChildren();
+   status('Loading…');
+   await show(tab);
   }catch(e){failure(e)}
  }
- function accountLinks(){const u=bridge.current(),allowed=u?.permissions||[];personal.hidden=!allowed.length;if(!allowed.length){grants=[];info=null;personal.innerHTML='';$('#ops-view').innerHTML='';if($('#ops-error-dialog').open)$('#ops-error-dialog').close();if(host.classList.contains('active'))goto('dashboard')}if(allowed.length){personal.innerHTML='<h3>Your administration tools</h3><p>Available tools follow your assigned permissions.</p><div class="ops-cards">'+panels.filter(p=>p[0]==='overview'||allowed.includes(p[2])).map(p=>button(p[1],p[0])).join('')+'</div>'}$('#admin-nav').textContent='⚙ Administration';$('#admin-nav').hidden=!allowed.length}
- window.addEventListener('pantry-account-updated',accountLinks);accountLinks();$('#admin-nav').onclick=()=>open();
+ function accountLinks(){
+  const allowed=!!bridge.current()?.permissions?.length;
+  $('#admin-nav').textContent='⚙ Administration';
+  $('#admin-nav').hidden=!allowed;
+  if(allowed)return;
+  grants=[];info=null;
+  $('#ops-nav').replaceChildren();$('#ops-view').replaceChildren();
+  images.hidden=true;$('#admin-results').replaceChildren();
+  if($('#ops-error-dialog').open)$('#ops-error-dialog').close();
+  if(host.classList.contains('active'))goto('dashboard');
+ }
+ window.addEventListener('pantry-account-updated',accountLinks);
+ accountLinks();
+ $('#admin-nav').onclick=()=>open();
  async function show(tab){
-  if(tab==='overview')return view(`<h3>Your admin dashboard</h3><p>Application ${esc(info.version)}. ${info.full_admin?'Full administrator':'Delegated access'} · ${grants.length} permissions.</p><div class="ops-cards">${panels.filter(p=>p[0]!=='overview'&&has(p[2])).map(p=>button(p[1],p[0])).join('')}</div><p>${info.events===undefined?'':`${info.events} activity records · ${info.errors_24h} error events in the last 24 hours.`}</p><p class="fine-print">${esc(info.logging.policy)} Earlier activity cannot be reconstructed.</p>`);
+  if(tab==='overview'){
+   const summary=info.events===undefined?[]:[[info.events,'Recorded activity events'],[info.errors_24h,'Errors in the past 24 hours']];
+   return view(`<h3>Overview</h3><p>${info.full_admin?'Full administrator':'Delegated access'} · PantriPortal ${esc(info.version)}</p>
+    <dl class="ops-summary">${summary.map(([value,label])=>`<div><dt>${label}</dt><dd>${value.toLocaleString()}</dd></div>`).join('')}<div><dt>Assigned permissions</dt><dd>${grants.length}</dd></div></dl>
+    ${has('audit.read')?`<p class="fine-print">${esc(info.logging.policy)}</p>`:''}`);
+  }
   if(tab==='users'){
    const d=await api('admin/ops/users');
    return view('<h3>Users and access</h3><p>Platform permissions are separate from household membership. Changes take effect on the next request.</p><label>Find an account<input id="ops-user-search" type="search" placeholder="Filter by account name"></label><div id="ops-user-list">'+d.users.map(u=>`<div class="ops-row" data-account-name="${esc(u.name)}"><div><strong>${esc(u.name)}</strong><p>${u.primary_admin?'Main administrator':esc(u.role)} · ${u.disabled?'Disabled':u.approved?'Active':'Waiting for household approval'} · ${esc(u.home||'')} · ${u.sessions} sessions</p><small>${u.permissions.length} admin permissions</small></div>${has('users.manage')?`<button class="secondary" data-ops-user="${esc(u.id)}">Edit access</button>`:''}</div>`).join('')+'</div><div id="ops-user-editor"></div>');
@@ -46,7 +85,7 @@
   if(tab==='content'){
    view('<h3>Inventory and recipe records</h3><div class="ops-nav"><button class="secondary" data-ops-kind="inventory">All inventory</button><button class="secondary" data-ops-kind="recipes">All recipes</button></div><form id="ops-content-search" class="search-row"><label>Find a record<input name="q" type="search" placeholder="Title, account, category, author or tags" maxlength="120"></label><button class="secondary">Search</button></form><div id="ops-content-pages" class="ops-nav"></div><div id="ops-content-list"></div><div id="ops-content-editor"></div>');contentQuery='';return content('inventory');
   }
-  if(tab==='images'){bridge.images();$('#admin-users').hidden=true;$('#admin-recipes').hidden=true;return}
+  if(tab==='images'){status('');return bridge.images()}
  }
  function params(){const p=new URLSearchParams(filter);p.set('offset',offset);return p}
  async function metrics(days='7'){

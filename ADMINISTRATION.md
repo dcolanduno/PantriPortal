@@ -4,7 +4,7 @@ Version 0.9.1 is live at https://www.pantriportal.com/ as of October 20, 2026.
 
 The existing `dcolanduno` account is the protected main administrator. Its immutable account ID is pinned in the database; it always receives every application permission, including future permissions. Application and database checks prevent deletion, renaming, disabling, demotion, removal of household approval or permission denial. The username is reserved against new registrations. Passwords and existing sessions are retained. The account is labeled **Main administrator** in Users and permissions, with access restrictions unavailable in its editor.
 
-Sign in with an existing administrator account, refresh the page, then open **My dashboard** and **Your administration tools**, or **Administration** in the navigation. Assigned permissions determine which tools appear. Existing administrators retain their permissions; ordinary accounts do not gain administrator access.
+Sign in with an existing administrator account, refresh the page, then open **Account → Administration** in the navigation. Assigned permissions determine which tools appear. Existing administrators retain their permissions; ordinary accounts do not gain administrator access.
 
 The dashboard provides user and role management, fourteen configurable permissions, account suspension and session revocation, inventory and recipe editing, image checks and replacement, database information and private recovery backups, application diagnostics, recipe provider controls, searchable activity logs and an error reference. The last enabled full administrator cannot be disabled or demoted.
 

@@ -244,6 +244,6 @@ document.addEventListener('click',async e=>{
 api('features').then(d=>{$('#generator-status').textContent=d.local_images?'Free local AI image generation is installed.':'AI model dependencies are not installed yet. Items can still be saved without an image.'}).catch(()=>{});
 
  async function start(){render();try{const u=await api('me');if(u.name){account=u;csrf=u.csrf;await refreshItems();await loadRecipes();await loadSources();await loadSettings()}updateAccount();if(location.hash.startsWith('#admin-setup=')){setup=location.hash.slice(13);history.replaceState(null,'','/');if(!/^[A-Za-z0-9_-]{43}$/.test(setup)){setup='';toast('The administrator setup link was not valid.');return}authMode('register');if(account){account=null;updateAccount()}$('#account-dialog').showModal()}}catch(e){toast('Connection unavailable. Your browser inventory backup is still preserved.')}}
-window.PantryAdminBridge={api,refreshRecipes:loadRecipes,uploadImage:async file=>upload(await shrink(file)),current:()=>account,refresh:async()=>{const me=await api('me');account=me.name?me:null;csrf=me.csrf||'';updateAccount();await refreshItems()},images:()=>{adminPage();loadAdminItems()},openAccount};
+window.PantryAdminBridge={api,refreshRecipes:loadRecipes,uploadImage:async file=>upload(await shrink(file)),current:()=>account,refresh:async()=>{const me=await api('me');account=me.name?me:null;csrf=me.csrf||'';updateAccount();await refreshItems()},images:loadAdminItems,openAccount};
 start();
 })();
