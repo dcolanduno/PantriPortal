@@ -364,16 +364,21 @@ def handle(h,path,q,user,method_override=None):
  if tail=='users' and method=='GET':
   require(user,'users.read')
   with _api.db() as c:
-   rows=c.execute('SELECT u.id,u.name,u.role,u.approved,u.disabled,u.home_role,u.created,h.name AS home,EXISTS(SELECT 1 FROM recovery_addresses a WHERE a.user_id=u.id) AS recovery_verified,(SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.expires>?) AS sessions FROM users u LEFT JOIN homes h ON h.id=u.home_id ORDER BY u.name',(time.time(),)).fetchall()
+   rows=c.execute('SELECT u.id,u.name,u.role,u.approved,u.disabled,u.home_role,u.created,h.name AS home,EXISTS(SELECT 1 FROM recovery_addresses a WHERE a.user_id=u.id) AS recovery_verified,(SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.expires>?) AS sessions FROM users u LEFT JOIN homes h ON h.id=u.home_id WHERE NOT (u.disabled=1 AND length(u.password)=0) ORDER BY u.name',(time.time(),)).fetchall()
    users=[]
    for row in rows:
     item=dict(row);item['primary_admin']=primary_admin(row,c);item['permissions']=sorted(permissions(row,c));override=c.execute('SELECT * FROM admin_permissions WHERE user_id=?',(row['id'],)).fetchone();item['allow']=json.loads(override['allow_json']) if override else [];item['deny']=json.loads(override['deny_json']) if override else [];users.append(item)
-  h.send(200,{'users':users,'roles':['user','author','admin'],'mail_configured':_api.recovery.configured()});return True
+  h.send(200,{'users':users,'current_user_id':user['user_id'],'roles':['user','author','admin'],'mail_configured':_api.recovery.configured()});return True
+ if tail=='users' and method=='DELETE':
+  require(user,'users.manage')
+  if not full_admin(user):raise _api.Problem(403,'A full administrator is required to delete another account.')
+  from mobile_ops import delete_account
+  return delete_account(h,user,vars(_api),administrator=True)
  if tail=='users' and method=='PATCH':
   require(user,'users.manage');d=h.body();target=d.get('id')
   if not isinstance(target,str) or not 1<=len(target)<=80:raise _api.Problem(400,'Choose a valid account identifier.')
   with _api.db() as c:
-   c.execute('BEGIN IMMEDIATE');old=c.execute('SELECT * FROM users WHERE id=?',(target,)).fetchone()
+   c.execute('BEGIN IMMEDIATE');old=c.execute('SELECT * FROM users WHERE id=? AND length(password)>0',(target,)).fetchone()
    if not old:raise _api.Problem(404,'Account not found.')
    sensitive=any(k in d for k in ['role','allow','deny'])
    if sensitive and not full_admin(user,c):raise _api.Problem(403,'Only a full administrator can change roles or fine-grained permissions.')

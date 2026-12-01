@@ -48,6 +48,30 @@ class AdministrationTests(unittest.TestCase):
     c.execute('DELETE FROM admin_permissions WHERE user_id=?',(self.user_id,))
     c.execute("UPDATE users SET name=?,role='user' WHERE id=?",(original,self.user_id))
    server.init()
+ def test_full_admin_deletion_requires_confirmation_and_preserves_audit(self):
+  password=secrets.token_urlsafe(24)
+  with server.db() as c:
+   salt=secrets.token_hex(16)
+   c.execute('UPDATE users SET salt=?,password=? WHERE id=?',(salt,server.pw(password,salt),self.admin_id))
+  target={'id':self.user_id,'confirmation':self.user_session['name'],'password':password}
+  self.call(self.user,'/api/admin/ops/users','DELETE',target,self.user_session['csrf'],403)
+  self.ops('users','DELETE',dict(target,confirmation='wrong'),400)
+  self.ops('users','DELETE',dict(target,password='incorrect-password'),403)
+  self.ops('users','DELETE',dict(target,id=self.admin_id,confirmation=self.admin_session['name']),409)
+  real_primary=server.ops.primary_admin
+  with patch.object(server.ops,'primary_admin',side_effect=lambda account,c=None:
+    (account['user_id'] if 'user_id' in account.keys() else account['id'])==self.user_id or real_primary(account,c)):
+   self.ops('users','DELETE',target,409)
+  self.call(self.user,'/api/items','POST',{'name':'Target user item'},self.user_session['csrf'],201)
+  self.ops('users','DELETE',target)
+  self.call(self.user,'/api/items',status=401)
+  self.assertNotIn(self.user_id,[row['id'] for row in self.ops('users')['users']])
+  with server.db() as c:
+   self.assertIsNone(c.execute('SELECT id FROM items WHERE user_id=?',(self.user_id,)).fetchone())
+  events=self.ops('logs?action=account.deleted')['events']
+  self.assertTrue(any(event['target']==self.user_id and event['actor_id']==self.admin_id for event in events))
+  self.assertNotIn(password,str(events))
+  self.assertTrue(server.ops.verify_audit()['ok'])
  def test_last_full_administrator_and_disabled_sessions(self):
   with server.db() as c:c.execute("UPDATE users SET role='user' WHERE id<>?",(self.admin_id,))
   for changes in [{'role':'user'},{'disabled':True},{'deny':['audit.read']}]:self.ops('users','PATCH',dict(changes,id=self.admin_id),409)

@@ -72,3 +72,19 @@
  #ops-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; }
  .ops-nav-group + .ops-nav-group { border-top: 0; margin: 0; padding: 0; }
 }
+
+#ops-back-users {
+ display: inline-block;
+ margin-bottom: 14px;
+ color: var(--green);
+}
+.ops-user-actions {
+ margin: 16px 0;
+ padding: 14px 16px;
+ border: 1px solid var(--line);
+ border-radius: 12px;
+ background: #f6f8f4;
+}
+.ops-user-actions h4, .ops-user-actions p { margin: 0; }
+.ops-user-actions .ops-nav { margin: 10px 0; }
+#ops-delete-error { color: #9d2a2a; }

@@ -8,27 +8,50 @@ def handle(h, u, path, api):
         return transfer(h, u, api)
     if path != '/api/mobile/account' or h.command != 'DELETE':
         return False
+    return delete_account(h, u, api)
+
+
+def delete_account(h, u, api, *, administrator=False):
     fail = api['Problem']
+    ops = api['ops']
     data = h.body()
-    if data.get('confirmation') != 'DELETE':
+    if not administrator and data.get('confirmation') != 'DELETE':
         raise fail(400, 'Type DELETE to confirm permanent deletion of your personal data.')
     password = data.get('password')
     if not isinstance(password, str) or not 12 <= len(password) <= 128:
         raise fail(400, 'Enter your current password.')
-    api['limit']('delete-account:' + u['user_id'], 5, 900)
+    actor_id = u['user_id']
+    api['limit']('delete-account:' + actor_id, 5, 900)
     with api['db']() as c:
         c.execute('BEGIN IMMEDIATE')
-        row = c.execute('SELECT * FROM users WHERE id=?', (u['user_id'],)).fetchone()
-        if api['ops'].primary_admin(u, c):
-            raise fail(409, 'The protected main administrator cannot be deleted.')
-        if not hmac.compare_digest(api['pw'](password, row['salt']), row['password']):
+        actor = c.execute('SELECT * FROM users WHERE id=? AND disabled=0 AND approved=1', (actor_id,)).fetchone()
+        if not actor or (administrator and not ops.full_admin(actor, c)):
+            raise fail(403, 'A full administrator is required to delete another account.' if administrator else 'Sign in again before deleting your account.')
+        if not hmac.compare_digest(api['pw'](password, actor['salt']), actor['password']):
             raise fail(403, 'Your current password was not recognized.')
+        if administrator:
+            target = data.get('id')
+            if not isinstance(target, str):
+                raise fail(400, 'Choose a valid account identifier.')
+            if target == actor_id:
+                raise fail(409, 'Use your account settings to delete your own account.')
+            u = c.execute("SELECT *,id AS user_id FROM users WHERE id=? AND password<>''", (target,)).fetchone()
+            if not u:
+                raise fail(404, 'Account not found.')
+            if data.get('confirmation') != u['name']:
+                raise fail(400, 'Type the account username to confirm deletion.')
+        else:
+            u = c.execute('SELECT *,id AS user_id FROM users WHERE id=?', (actor_id,)).fetchone()
+        if ops.primary_admin(u, c):
+            raise fail(409, 'The protected main administrator cannot be deleted.')
         others = c.execute('SELECT id,home_role FROM users WHERE home_id=? AND id<>? AND approved=1 AND disabled=0 ORDER BY created', (u['home_id'], u['user_id'])).fetchall()
         if others and u['home_role'] == 'admin' and not any(x['home_role'] == 'admin' for x in others):
             raise fail(409, 'Another household administrator is required before deleting this account. Contact the administrator to transfer household ownership.')
         uid = u['user_id']
         if not others and c.execute('SELECT 1 FROM users WHERE home_id=? AND id<>? AND disabled=0 AND approved=0', (u['home_id'], uid)).fetchone():
             raise fail(409, 'Review pending household join requests before deleting the only active household account.')
+        if administrator and not others and c.execute("SELECT 1 FROM users WHERE home_id=? AND id<>? AND password<>''", (u['home_id'], uid)).fetchone():
+            raise fail(409, 'Restore access for another household member before deleting this account.')
         if others:
             successor = next((x['id'] for x in others if x['home_role'] == 'admin'), others[0]['id'])
             c.execute('UPDATE items SET user_id=? WHERE user_id=?', (successor, uid))
@@ -60,6 +83,10 @@ def handle(h, u, path, api):
         if others:
             c.execute('UPDATE media SET user_id=? WHERE user_id=?', (successor, uid))
         c.execute('UPDATE users SET name=?,salt=?,password=?,disabled=1,approved=0,role=? WHERE id=?', ('deleted_' + secrets.token_hex(12), secrets.token_hex(16), '', 'user', uid))
+        if administrator:
+            ops.append_event({'user_id': actor_id, 'name': actor['name']}, h.command, '/api/admin/ops/users', 'account.deleted',
+                             target=uid, reference=h.request_id,
+                             message='Administrator deleted an account and revoked its sessions.', c=c)
     for mid in removable:
         (api['MEDIA'] / (mid + '.jpg')).unlink(missing_ok=True)
     h.send(200, {'ok': True, 'message': 'Account and personal records deleted. Shared records used by other household members and security audit history are retained.'})
