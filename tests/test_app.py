@@ -24,7 +24,7 @@ class AppTests(unittest.TestCase):
   server.RATE.clear();self.a=client();self.b=client()
   self.ua=self.register(self.a);self.ub=self.register(self.b)
  def test_health_reports_the_running_version_and_build(self):
-  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.18.1','build':server.release_build()})
+  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.18.2','build':server.release_build()})
  def call(self,c,path,method='GET',data=None,csrf='',status=200,origin=None):
   req=urllib.request.Request(self.base+path,method=method,data=json.dumps(data).encode() if data is not None else None,headers={'Content-Type':'application/json','Origin':origin or self.base,'X-CSRF-Token':csrf})
   try:r=c.open(req,timeout=20)
@@ -77,7 +77,9 @@ class AppTests(unittest.TestCase):
   self.call(self.b,'/api/items','POST',{'name':'stolen','image':url},self.ub['csrf'],403)
   with patch.object(server,'lookup',return_value={'products':[],'warnings':[]}):
    self.add(image=url)
+  self.call(self.a,'/api/logout','POST',{},status=403)
   self.call(self.a,'/api/logout','POST',{},self.ua['csrf']);self.call(self.a,'/api/items',status=401)
+  self.call(self.a,'/api/logout','POST',{});self.call(self.a,'/api/items',status=401)
  def test_edit_collision(self):
   a=self.add()['item'];b=self.add(name='Rice',barcode='')['item']
   self.call(self.a,'/api/items/'+b['id'],'PUT',a,self.ua['csrf'],409)

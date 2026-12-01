@@ -3,13 +3,14 @@
 let account=null,csrf='',editId=null,selectedImage='',selectedSource='',chosenProduct=null,photoData='',recognitionText='',camera=null,accountMode='login',setup='',adminTarget=null,auditTimer,photoForEntry=false,lookupSequence=0,imageLookupReviewed=false,entryVersion=0,recipeProviders=[];
 window.PantryImportedRecipes=[];
 window.PantryCustomLocations=[];
-const localKey='pp-items';const previousRender=render,previousOpen=openAdd;
+const localKey='pp-items',logoutNotice='pp-logout';
+let logoutPending=false,leavingAccount=false;const previousRender=render,previousOpen=openAdd;
 const uid=i=>String(i.id);const categoryPhoto=category=>{const c=String(category||'').toLowerCase();if(/personal|bath|beauty|hygien/.test(c))return'item-personal-care.jpg';if(/clean|household|laundry/.test(c))return'item-cleaning.jpg';if(/meat|seafood|poultry|fish/.test(c))return'item-meat.jpg';if(/dairy|egg|milk|cheese/.test(c))return'item-dairy.jpg';if(/beverage|drink|juice/.test(c))return'item-beverages.jpg';if(/frozen|freezer/.test(c))return'frozen-peas.png';if(/produce|fruit|vegetab/.test(c))return'item-produce.jpg';return'item-pantry.jpg'};
 const productPhoto=(name,brand)=>{const n=String(name||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(),b=String(brand||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();if(/barilla/.test(b)&&/penne/.test(n))return'barilla-penne.jpg';if(/bob.?s red mill/.test(b)&&/oat/.test(n))return'bobs-red-mill-rolled-oats.jpg';if(/hunt/.test(b)&&/tomato/.test(n))return'hunts-crushed-tomatoes.jpg';if(/goya/.test(b)&&/black bean/.test(n))return'goya-black-beans.jpg';if(/organic valley/.test(b)&&/whole milk/.test(n))return'organic-valley-whole-milk.jpg';if(/tillamook/.test(b)&&/cheddar/.test(n))return'tillamook-cheddar.jpg';if(/california olive ranch/.test(b)&&/olive oil/.test(n))return'california-olive-ranch-oil.jpg';if(/green giant/.test(b)&&/pea/.test(n))return'frozen-peas.png';if(/dawn/.test(b)&&/soap/.test(n))return'dish-soap.png';if(/baby spinach/.test(n))return'baby-spinach.jpg';if(/store brand/.test(b)&&/chicken breast/.test(n))return'chicken-breast-real.jpg';return''};
 const imageURL=(v,category='',name='',brand='')=>typeof v==='string'&&(/^\/media\/[a-f0-9]{64}\.jpg$/.test(v)||/^https:\/\//.test(v))?v:'/web-assets/assets/'+(productPhoto(name,brand)||categoryPhoto(category));
-async function api(path,method='GET',data){const r=await fetch('/api/'+path,{method,cache:'no-store',headers:{...(data?{'Content-Type':'application/json'}:{}),...(method!=='GET'?{'X-CSRF-Token':csrf}:{})},...(data?{body:JSON.stringify(data)}:{})});let d;try{d=await r.json()}catch{throw new Error('The server did not respond. Please try again.')}if(!r.ok){const error=new Error((d.error||'The request did not finish.')+(d.code?' ['+d.code+']':'')+(d.reference?' Reference '+d.reference:''));error.code=d.code;error.reference=d.reference;throw error;}return d}
+async function api(path,method='GET',data){const r=await fetch('/api/'+path,{method,cache:'no-store',headers:{...(data?{'Content-Type':'application/json'}:{}),...(method!=='GET'?{'X-CSRF-Token':csrf}:{})},...(data?{body:JSON.stringify(data)}:{})});let d;try{d=await r.json()}catch{throw new Error('The server did not respond. Please try again.')}if(leavingAccount)throw new Error('The browser has signed out.');if(!r.ok){const error=new Error((d.error||'The request did not finish.')+(d.code?' ['+d.code+']':'')+(d.reference?' Reference '+d.reference:''));error.code=d.code;error.reference=d.reference;throw error;}return d}
 function showError(id,e){$(id).textContent=e.message||String(e)}
-function localSave(){try{localStorage.setItem(localKey,JSON.stringify(items));if(account)localStorage.setItem('pp-items-owner',account.name)}catch{toast('Browser backup storage is full; signed-in changes are still saved on the server.')}render()}
+function localSave(){if(leavingAccount)return;try{localStorage.setItem(localKey,JSON.stringify(items));if(account)localStorage.setItem('pp-items-owner',account.name)}catch{toast('Browser backup storage is full; signed-in changes are still saved on the server.')}render()}
 function busy(el,flag){if(el)el.disabled=flag}
 function freezeForm(form,flag){form.setAttribute('aria-busy',String(flag));form.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=flag)}
 function ensureAccount(){if(account)return true;openAccount();toast('Sign in or create a household to save items and photos.');return false}
@@ -137,7 +138,43 @@ let recoveryToken='';
  recoveryDialog.addEventListener('close',()=>{recoveryToken='';for(const form of recoveryDialog.querySelectorAll('form'))form.reset()});
  window.addEventListener('hashchange',recoveryLink);recoveryLink();
  $('#account-refresh').onclick=async()=>{try{await refreshItems();$('#account-dialog').close();toast('Inventory refreshed.')}catch(e){toast(e.message)}};
-$('#account-logout').onclick=async()=>{try{await api('logout','POST',{});account=null;csrf='';items=[];window.PantryImportedRecipes=[];window.PantryCustomLocations=[];window.PantryUserSettings={};localStorage.setItem(localKey,'[]');localStorage.removeItem('pp-items-owner');$('#home-members').innerHTML='';$('#home-activity').innerHTML='';$('#home-invite').hidden=true;$('#custom-location-list').innerHTML='';$('#recipe-source-cards').innerHTML='';$('#personal-recipe-list').innerHTML='';goto('dashboard');updateAccount();render();$('#account-dialog').close();toast('Signed out. Your household inventory remains on the server.')}catch(e){toast(e.message)}};
+function resetAfterLogout(notifyTabs){
+ if(leavingAccount)return;
+ leavingAccount=true;
+ account=null;csrf='';items=[];
+ stopCamera();
+ document.documentElement.style.visibility='hidden';
+ try{
+  for(const key of [localKey,'pp-items-owner','pp-mode','pp-home-sections'])localStorage.removeItem(key);
+  if(notifyTabs){
+   localStorage.setItem(logoutNotice,String(Date.now()));
+   localStorage.removeItem(logoutNotice);
+  }
+ }catch{}
+ try{sessionStorage.removeItem('pp-move-result')}catch{}
+ location.replace('/');
+}
+async function logout(){
+ if(logoutPending||leavingAccount)return;
+ logoutPending=true;
+ try{
+  await api('logout','POST',{});
+  resetAfterLogout(true);
+ }catch(error){
+  if(!leavingAccount)toast(error.message);
+ }finally{logoutPending=false}
+}
+$('#account-logout').onclick=logout;
+window.addEventListener('storage',event=>{
+ if(event.key===logoutNotice&&event.newValue)resetAfterLogout(false);
+});
+window.addEventListener('pagehide',event=>{
+ if(account&&event.persisted)document.documentElement.style.visibility='hidden';
+});
+window.addEventListener('pageshow',event=>{
+ if(event.persisted&&account)location.reload();
+});
+
 $('#export-inventory').onclick=()=>{const b=new Blob([JSON.stringify(items,null,2)],{type:'application/json'}),url=URL.createObjectURL(b),a=document.createElement('a');a.href=url;a.download='pantry-portal-inventory.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!missing){toast('All entries have an image. Administrators can also check for broken image links.');return}editItem(uid(missing));$('#entry-error').textContent='This entry needs a product photo. Find its exact product image or upload your own.'};
  $('#household-nav').onclick=()=>{if(!account)return;goto('household');loadHousehold()};
@@ -245,6 +282,6 @@ document.addEventListener('click',async e=>{
 api('features').then(d=>{$('#generator-status').textContent=d.local_images?'Free local AI image generation is installed.':'AI model dependencies are not installed yet. Items can still be saved without an image.'}).catch(()=>{});
 
  async function start(){render();try{const u=await api('me');if(u.name){account=u;csrf=u.csrf;await refreshItems();await loadRecipes();await loadSources();await loadSettings()}updateAccount();if(location.hash.startsWith('#admin-setup=')){setup=location.hash.slice(13);history.replaceState(null,'','/');if(!/^[A-Za-z0-9_-]{43}$/.test(setup)){setup='';toast('The administrator setup link was not valid.');return}authMode('register');if(account){account=null;updateAccount()}$('#account-dialog').showModal()}}catch(e){toast('Connection unavailable. Your browser inventory backup is still preserved.')}}
-window.PantryAdminBridge={api,refreshRecipes:loadRecipes,uploadImage:async file=>upload(await shrink(file)),current:()=>account,refresh:async()=>{const me=await api('me');account=me.name?me:null;csrf=me.csrf||'';updateAccount();await refreshItems()},images:loadAdminItems,openAccount};
+window.PantryAdminBridge={api,refreshRecipes:loadRecipes,uploadImage:async file=>upload(await shrink(file)),current:()=>account,refresh:async()=>{const me=await api('me');account=me.name?me:null;csrf=me.csrf||'';updateAccount();await refreshItems()},images:loadAdminItems,openAccount,logout};
 start();
 })();

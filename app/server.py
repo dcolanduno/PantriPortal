@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.18.1'
+APP_VERSION='0.18.2'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -600,15 +600,17 @@ class Handler(BaseHTTPRequestHandler):
    if code and not re.fullmatch(r'\d{8,14}',code):raise Problem(400,'Enter an 8–14 digit barcode.')
    if not code and not 3<=len(query)<=100:raise Problem(400,'Search with 3–100 characters.')
    return self.send(200,lookup(code,query,source))
+  if p=='/api/logout' and self.command=='POST':
+   u=self.user(False)
+   if u:
+    with db() as c:c.execute('DELETE FROM sessions WHERE token=?',(u['token'],))
+   return self.send(200,{'ok':True},{'Set-Cookie':'pp_account=; Path=/'+COOKIE_SECURE+'; HttpOnly; SameSite=Strict; Max-Age=0'})
   u=self.user();limit('api:'+ip,180,60)
   if p=='/api/account/recovery' and self.command in ('GET','POST'):
    return recovery.account(self,u,globals())
   if p=='/api/admin/ops/users/reset-password' and self.command=='POST':
    return recovery.admin_reset(self,u,globals())
   if ops.handle(self,p,q,u):return
-  if p=='/api/logout' and self.command=='POST':
-   with db() as c:c.execute('DELETE FROM sessions WHERE token=?',(u['token'],))
-   return self.send(200,{'ok':True},{'Set-Cookie':'pp_account=; Path=/'+COOKIE_SECURE+'; HttpOnly; SameSite=Strict; Max-Age=0'})
   import mobile_ops
   if mobile_ops.handle(self,u,p,globals()):return
   if kitchen.handle(self,u,p,q):return
