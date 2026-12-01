@@ -24,7 +24,7 @@ class AppTests(unittest.TestCase):
   server.RATE.clear();self.a=client();self.b=client()
   self.ua=self.register(self.a);self.ub=self.register(self.b)
  def test_health_reports_the_running_version_and_build(self):
-  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.0','build':server.release_build()})
+  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.1','build':server.release_build()})
  def call(self,c,path,method='GET',data=None,csrf='',status=200,origin=None):
   req=urllib.request.Request(self.base+path,method=method,data=json.dumps(data).encode() if data is not None else None,headers={'Content-Type':'application/json','Origin':origin or self.base,'X-CSRF-Token':csrf})
   try:r=c.open(req,timeout=20)
@@ -172,6 +172,28 @@ class AppTests(unittest.TestCase):
     time.sleep(.02)
    self.assertEqual(state['generated'],1);self.assertEqual(state['unresolved'],0)
    item=self.call(self.a,'/api/items')['items'][0];self.assertTrue(item['image_generated']);self.assertEqual(self.a.open(self.base+item['image']).status,200)
+ def test_pepperplate_export_imports_large_library_once(self):
+  import zipfile
+  output=io.BytesIO()
+  with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as archive:
+   for i in range(501):
+    archive.writestr(f'Recipe {i}.txt',
+     f'Name: Exported recipe {i}\nCategory: Dinner\nServings: 4\nPhoto: https://example.org/recipe.jpg\n'
+     'Ingredients\n1 cup water\nDirections\nBring to a boil.\nNotes\nSeason to taste.')
+  payload={'filename':'pepperplate.zip','file':base64.b64encode(output.getvalue()).decode(),'provider':'pepperplate'}
+  result=self.call(self.a,'/api/recipes/import-export','POST',payload,self.ua['csrf'],201)
+  self.assertEqual(result['added'],501)
+  again=self.call(self.a,'/api/recipes/import-export','POST',payload,self.ua['csrf'])
+  self.assertTrue(again['duplicate'])
+  recipes=self.call(self.a,'/api/recipes')['recipes']
+  self.assertEqual(len(recipes),501)
+  recipe=recipes[0]
+  self.assertEqual(recipe['visibility'],'personal')
+  self.assertEqual(recipe['category'],'Dinner')
+  self.assertEqual(recipe['yield'],'4')
+  self.assertEqual(recipe['description'],'Season to taste.')
+  self.assertEqual(recipe['image'],'https://example.org/recipe.jpg')
+  self.assertEqual(self.call(self.b,'/api/recipes')['recipes'],[])
  def test_static_allowlist(self):
   self.assertEqual(client().open(self.base+'/').status,200)
   self.call(client(),'/server.py',status=401)

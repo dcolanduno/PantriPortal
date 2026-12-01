@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.19.0'
+APP_VERSION='0.19.1'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -290,9 +290,18 @@ def import_recipe_url(url):
 
 def recipe_from_export_text(raw,filename):
  text=raw.decode('utf-8-sig','replace').replace('\r','');lines=[x.strip() for x in text.split('\n')]
- name=Path(filename).stem.replace('_',' ').strip();ingredients=[];instructions=[];section='title';preamble=[]
+ name=Path(filename).stem.replace('_',' ').strip();ingredients=[];instructions=[];section='title';preamble=[];notes=[];metadata={}
  for line in lines:
   if not line:continue
+  field,sep,value=line.partition(':');key=field.strip().lower();value=value.strip()
+  metadata_field={'photo':'image','image':'image','photo url':'image','image url':'image',
+                  'link':'source_url','source url':'source_url','category':'category',
+                  'categories':'category','servings':'yield','yield':'yield'}.get(key)
+  if sep and value and metadata_field and (section=='title' or metadata_field in ('image','source_url')):
+   metadata[metadata_field]=value
+   continue
+  if sep and value and key in ('notes','description'):
+   section='notes';notes.append(value);continue
   label=re.sub(r'[^a-z]','',line.lower().rstrip(':'))
   if label in ('ingredients','ingredient'):section='ingredients';continue
   if label in ('directions','direction','instructions','instruction','method','preparation','preparations'):section='instructions';continue
@@ -302,11 +311,12 @@ def recipe_from_export_text(raw,filename):
   if section=='title' and len(preamble)<3:preamble.append(line)
   elif section=='ingredients':ingredients.append(line)
   elif section=='instructions':instructions.append(line)
+  elif section=='notes':notes.append(line)
  if preamble and (not name or name==Path(filename).stem):name=preamble[0][:200]
  if not ingredients and not instructions:return None
- return {'name':name[:200],'ingredients':ingredients[:150],'instructions':instructions[:120],'source':'Recipe export'} if name else None
+ return {'name':name[:200],'ingredients':ingredients[:150],'instructions':instructions[:120],'source':'Recipe export','description':'\n'.join(notes)[:1500],**metadata} if name else None
 
-def parse_export_file(raw,filename):
+def parse_export_file(raw,filename,max_recipes=500):
  if len(raw)>16_000_000:raise Problem(413,'Choose an export file smaller than 16 MB.')
  out=[];total=0;files=0
  def is_recipe_node(node):
@@ -384,8 +394,17 @@ def parse_export_file(raw,filename):
  except Problem:raise
  except (zipfile.BadZipFile,RuntimeError,ValueError):raise Problem(400,'That recipe export archive could not be read.')
  if not out:raise Problem(422,'No readable recipes were found. Use a provider recipe export, JSON/CSV file, public recipe link, or paste the recipe details.')
- if len(out)>500:raise Problem(413,'Import at most 500 recipes at a time; split this export and try again.')
+ if len(out)>max_recipes:raise Problem(413,f'Import at most {max_recipes} recipes at a time; split this export and try again.')
  return out
+
+def decode_recipe_export(payload):
+ filename=payload.get('filename','');encoded=payload.get('file','')
+ if not isinstance(filename,str) or not 1<=len(filename)<=240 or not isinstance(encoded,str) or len(encoded)>21_400_000:
+  raise Problem(400,'Choose a valid recipe export file.')
+ try:raw=base64.b64decode(encoded,validate=True)
+ except (ValueError,TypeError):raise Problem(400,'That recipe export file could not be read.')
+ return filename,raw
+
 
 def record_activity(c,u,item_id,action,detail=''):
  c.execute('INSERT INTO activity(home_id,actor_id,item_id,action,detail,created) VALUES(?,?,?,?,?,?)',(u['home_id'],u['user_id'],item_id,action,detail[:240],time.time()))
@@ -494,7 +513,7 @@ def recipe_providers():
   {'id':'cookbook','name':'CookBook','url':'https://cookbookmanager.com/','help':'https://help.cookbookmanager.com/en/article/how-do-i-bulk-export-or-back-up-all-of-my-recipes-1o6k9my/','method':'Upload your CookBook-format ZIP export or paste recipe details','note':'Export from Settings → Backup / Export recipes → CookBook. PantriPortal imports recipe records from the ZIP; account cloud sync is not available.'},
   {'id':'other','name':'Other service or website','url':'','method':'Public recipe link, JSON/CSV file, or paste recipe details','note':'Works with public pages that expose Schema.org recipe data and compatible JSON/CSV exports.'}
  ]
- return providers
+ return [dict(provider,bulk_export=provider['id'] in ('pepperplate','paprika','cookbook')) for provider in providers]
 
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,*args):pass
@@ -575,7 +594,7 @@ class Handler(BaseHTTPRequestHandler):
    with db() as c:verified=c.execute('SELECT 1 FROM recovery_addresses WHERE user_id=?',(u['user_id'],)).fetchone() is not None
    return self.send(200,{'email_verified':verified,'name':u['name'],'role':u['role'],'permissions':sorted(ops.permissions(u)),'full_admin':ops.full_admin(u),'home_role':u['home_role'],'home_name':u['home_name'],'join_code':u['join_code'] if u['home_role']=='admin' else None,'csrf':u['csrf']})
   if p=='/api/signup/recipe-services' and self.command=='GET':
-   return self.send(200,{'providers':[{'id':p['id'],'name':p['name']} for p in recipe_providers()]})
+   return self.send(200,{'providers':[{'id':p['id'],'name':p['name'],'bulk_export':p['bulk_export'],'help':p.get('help','')} for p in recipe_providers()]})
   if recovery.public(self,p,ip,globals()):return
   mobile_auth=p in ('/api/mobile/register','/api/mobile/login')
   if mobile_auth:p=p.replace('/api/mobile/','/api/')
@@ -706,20 +725,31 @@ class Handler(BaseHTTPRequestHandler):
     c.execute("INSERT INTO recipe_sources(user_id,provider,status,last_import,recipe_count) VALUES(?,?,'import_only',?,1) ON CONFLICT(user_id,provider) DO UPDATE SET status='import_only',last_import=excluded.last_import,recipe_count=recipe_sources.recipe_count+1",(u['user_id'],provider,time.time()))
    return self.send(201,{'recipe':dict(recipe,id=rid,owner=u['name'])})
   if p=='/api/recipes/parse-export' and self.command=='POST':
-   limit('recipe-export:'+u['user_id'],10,3600);d=self.body(22_000_000);filename=d.get('filename','');encoded=d.get('file','')
-   if not isinstance(filename,str) or len(filename)>240 or not isinstance(encoded,str) or len(encoded)>21_400_000:raise Problem(400,'Choose a valid recipe export file.')
-   try:raw=base64.b64decode(encoded,validate=True)
-   except Exception:raise Problem(400,'That recipe export file could not be read.')
+   limit('recipe-export:'+u['user_id'],10,3600)
+   filename,raw=decode_recipe_export(self.body(22_000_000))
    return self.send(200,{'recipes':parse_export_file(raw,filename)})
-  if p=='/api/recipes/import' and self.command=='POST':
-   payload=self.body(6_000_000);incoming=payload.get('recipes',[]);visibility=payload.get('visibility','household');provider=payload.get('provider','other')
+  if p in ('/api/recipes/import','/api/recipes/import-export') and self.command=='POST':
+   from_export=p.endswith('import-export')
+   payload=self.body(22_000_000 if from_export else 6_000_000)
+   visibility=payload.get('visibility','personal' if from_export else 'household')
+   provider=payload.get('provider','other')
    if visibility not in ('household','personal'):raise Problem(400,'Choose personal or household recipe visibility.')
    if not isinstance(provider,str) or not re.fullmatch(r'[a-z0-9_-]{1,40}',provider):raise Problem(400,'Choose a supported recipe source.')
-   if not isinstance(incoming,list) or not 1<=len(incoming)<=500:raise Problem(400,'Import between 1 and 500 recipes at a time.')
    ops.check_integration(provider)
+   if from_export:
+    limit('recipe-export:'+u['user_id'],10,3600)
+    filename,export_data=decode_recipe_export(payload)
+    digest=hashlib.sha256(f'recipe-export:{provider}:{visibility}:'.encode()+export_data).hexdigest()
+    incoming=parse_export_file(export_data,filename,max_recipes=1500)
+   else:
+    incoming=payload.get('recipes',[])
+    if not isinstance(incoming,list) or not 1<=len(incoming)<=500:raise Problem(400,'Import between 1 and 500 recipes at a time.')
    saved=[]
    with db() as c:
     c.execute('BEGIN IMMEDIATE')
+    if from_export:
+     claim=c.execute('INSERT OR IGNORE INTO imports(user_id,digest) VALUES(?,?)',(u['user_id'],digest))
+     if not claim.rowcount:return self.send(200,{'added':0,'duplicate':True,'visibility':visibility})
     for raw in incoming:
      r=recipe_from_data(raw) if isinstance(raw,dict) and '@type' in raw else None
      if not r and isinstance(raw,dict):
@@ -742,10 +772,14 @@ class Handler(BaseHTTPRequestHandler):
      rid=secrets.token_hex(12);table='personal_recipes' if visibility=='personal' else 'recipes'
      if table=='personal_recipes':c.execute('INSERT INTO personal_recipes VALUES(?,?,?,?,?)',(rid,u['home_id'],u['user_id'],json.dumps(r,ensure_ascii=False),time.time()))
      else:c.execute('INSERT INTO recipes(id,home_id,owner_id,body,created) VALUES(?,?,?,?,?)',(rid,u['home_id'],u['user_id'],json.dumps(r,ensure_ascii=False),time.time()))
-     record_activity(c,u,None,'recipe_added',r['name']);saved.append(dict(r,id=rid,owner=u['name'],visibility=visibility))
+     if visibility=='household':record_activity(c,u,None,'recipe_added',r['name'])
+     if from_export:saved.append(rid)
+     else:saved.append(dict(r,id=rid,owner=u['name'],visibility=visibility))
     if not saved:raise Problem(400,'No recipes with a name and ingredient list were found in that file.')
     c.execute("INSERT INTO recipe_sources(user_id,provider,status,last_import,recipe_count) VALUES(?,?,'import_only',?,?) ON CONFLICT(user_id,provider) DO UPDATE SET status='import_only',last_import=excluded.last_import,recipe_count=recipe_sources.recipe_count+excluded.recipe_count",(u['user_id'],provider,time.time(),len(saved)))
-   return self.send(201,{'recipes':saved,'added':len(saved),'visibility':visibility,'provider':provider})
+   result={'added':len(saved),'visibility':visibility,'provider':provider}
+   if not from_export:result['recipes']=saved
+   return self.send(201,result)
   image_request=re.fullmatch('/api/recipes/([a-f0-9]{24})/image',p)
   if image_request and self.command=='POST':
    rid=image_request.group(1);limit('generation:'+u['user_id'],20,3600)

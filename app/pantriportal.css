@@ -236,7 +236,7 @@ html [hidden]{display:none!important}
 }
 .signup-panel { max-width: 820px; margin-inline: auto; }
 .signup-panel h2 { margin: 0 0 18px; }
-.signup-grid, .signup-services {
+.signup-grid {
  display: grid;
  grid-template-columns: repeat(2, minmax(0, 1fr));
  gap: 12px 20px;
@@ -251,11 +251,60 @@ html [hidden]{display:none!important}
 .signup-options summary { color: var(--green); font-weight: 700; cursor: pointer; }
 .signup-options .signup-grid { margin-block: 16px; }
 .signup-options fieldset, #user-settings-form fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
-.signup-services label { display: flex; align-items: start; gap: 8px; }
-.signup-services input { flex: none; }
 .signup-actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 #signup-status { color: var(--green); }
 @media (max-width: 600px) {
  .sidebar .nav .nav-guest button { padding: 9px 5px; font-size: 12px; }
- .signup-grid, .signup-services { grid-template-columns: minmax(0, 1fr); }
+ .signup-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.service-picker-toolbar {
+ display: grid;
+ grid-template-columns: minmax(0, 1fr) auto;
+ gap: 5px 12px;
+ align-items: center;
+ margin-block: 10px 14px;
+}
+.service-picker-toolbar label { grid-column: 1 / -1; font-weight: 650; }
+.service-picker-toolbar input { min-width: 0; width: 100%; margin: 0; }
+.service-picker-count { color: var(--muted); font-size: .82rem; white-space: nowrap; }
+.service-picker-options {
+ display: grid;
+ grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+ gap: 8px;
+}
+.service-choice {
+ display: flex;
+ align-items: center;
+ gap: 11px;
+ min-height: 56px;
+ margin: 0;
+ padding: 9px 11px;
+ border: 1px solid var(--line);
+ border-radius: 10px;
+ background: #fff;
+ color: var(--ink);
+ cursor: pointer;
+}
+.service-choice:hover { border-color: var(--green); }
+.service-choice:has(:checked) { background: var(--mint); border-color: var(--green); }
+.service-choice:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
+.service-choice input[type="checkbox"] {
+ flex: 0 0 1.05rem;
+ width: 1.05rem;
+ height: 1.05rem;
+ margin: 0;
+ accent-color: var(--green);
+}
+.service-choice strong, .service-choice small { display: block; }
+.service-choice strong { line-height: 1.2; }
+.service-choice small { color: var(--muted); margin-top: 3px; }
+.service-picker-more { margin-top: 8px; }
+.service-picker-help {
+ margin-top: 12px;
+ padding: 8px 12px;
+ border-inline-start: 3px solid var(--green);
+ background: #f6f8f4;
+}
+.service-picker-help p { margin: 4px 0; }
+.service-picker-help a { color: var(--green); }

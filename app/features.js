@@ -120,7 +120,42 @@ $('#account-control').onclick=()=>{if(!account){openAccount();return}goto('my-da
    ['recipe_services',data.getAll('recipe_services')]]);
  }
  function providerChoices(host,providers,selected=[]){
-  host.innerHTML=providers.map(provider=>`<label><input type="checkbox" name="recipe_services" value="${esc(provider.id)}" ${selected.includes(provider.id)?'checked':''}> ${esc(provider.name)}</label>`).join('');
+  const sorted=[...providers].sort((a,b)=>Number(b.bulk_export)-Number(a.bulk_export)||a.name.localeCompare(b.name));
+  const id=host.id;
+  host.innerHTML=`<div class="service-picker-toolbar">
+    <label for="${id}-search">Find a service</label><input id="${id}-search" type="search" placeholder="Search recipe services">
+    <span class="service-picker-count" aria-live="polite"></span>
+   </div><div class="service-picker-options">${sorted.map(provider=>`
+    <label class="service-choice" data-service="${esc(provider.id)}">
+     <input type="checkbox" name="recipe_services" value="${esc(provider.id)}" aria-labelledby="${id}-${esc(provider.id)}-name" aria-describedby="${id}-${esc(provider.id)}-method" ${selected.includes(provider.id)?'checked':''}>
+     <span><strong id="${id}-${esc(provider.id)}-name">${esc(provider.name)}</strong><small id="${id}-${esc(provider.id)}-method">${provider.bulk_export?'Library export':provider.id==='other'?'File, link or paste':'Recipe link or paste'}</small></span>
+    </label>`).join('')}</div>
+   <p class="service-picker-empty" hidden>No services match your search.</p>
+   <button class="link-button service-picker-more" type="button" aria-expanded="false">Show all services</button>
+   <div class="service-picker-help" hidden></div>`;
+  const search=host.querySelector('input[type=search]'),more=host.querySelector('.service-picker-more');
+  const rows=[...host.querySelectorAll('.service-choice')],help=host.querySelector('.service-picker-help');
+  let expanded=false;
+  function update(){
+   const query=search.value.trim().toLowerCase();
+   const chosen=rows.filter(row=>row.firstElementChild.checked);
+   const choices=new Set(chosen.map(row=>row.dataset.service));
+   rows.forEach((row,index)=>{
+    row.hidden=query?!sorted[index].name.toLowerCase().includes(query):!expanded&&index>=3&&!choices.has(row.dataset.service);
+   });
+   host.querySelector('.service-picker-count').textContent=chosen.length?chosen.length+' selected':'Optional';
+   host.querySelector('.service-picker-empty').hidden=rows.some(row=>!row.hidden);
+   more.hidden=!!query||rows.length<=3;
+   more.textContent=expanded?'Show fewer services':'Show all services';
+   more.setAttribute('aria-expanded',String(expanded));
+   const exports=sorted.filter(provider=>choices.has(provider.id)&&provider.bulk_export&&provider.help);
+   help.hidden=!exports.length;
+   help.innerHTML=exports.map(provider=>`<p><strong>${esc(provider.name)}</strong> <a href="${esc(provider.help)}" target="_blank" rel="noopener">How to export your library</a></p>`).join('');
+  }
+  search.addEventListener('input',update);
+  host.querySelector('.service-picker-options').addEventListener('change',update);
+  more.addEventListener('click',()=>{expanded=!expanded;update()});
+  update();
  }
  async function openSignup(){
   if(account)return;
@@ -286,13 +321,13 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
  async function loadSources(){if(!account)return;try{const d=await api('recipe-sources');recipeProviders=d.providers;const select=$('#recipe-provider'),chosen=select.value;select.innerHTML=d.providers.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');select.value=d.providers.some(p=>p.id===chosen)?chosen:'other';renderSources($('#recipe-source-search').value)}catch(e){showError('#source-status',e)}}
  function renderSources(filter=''){const query=filter.trim().toLocaleLowerCase();const preferred=new Set(window.PantryUserSettings?.recipe_services||[]);
   const visible=recipeProviders.filter(p=>!query||(p.name+' '+p.method+' '+p.note).toLocaleLowerCase().includes(query))
-   .sort((a,b)=>Number(preferred.has(b.id))-Number(preferred.has(a.id)));$('#recipe-source-cards').innerHTML=visible.map(p=>`<article class="source-card"><div class="source-card-head"><div><h4>${esc(p.name)}</h4><span class="source-status ${p.connected?'source-imported':''}">${p.connected?'Import history saved':preferred.has(p.id)?'Preferred service':'Import available'}</span></div><div>${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener">Visit service ↗</a>`:''} ${p.help?`<a href="${esc(p.help)}" target="_blank" rel="noopener">Export help ↗</a>`:''}</div></div><p><strong>${esc(p.method)}.</strong> ${esc(p.note)}</p><div class="source-card-foot">${p.connected?`${p.recipe_count||0} recipes added · ${p.last_import?'Last import '+new Date(p.last_import*1000).toLocaleDateString():'No date recorded'}`:'No imports recorded yet'}<button class="secondary" data-source-import="${esc(p.id)}">${['paprika','pepperplate','cookbook'].includes(p.id)?'Upload library export':'Import from this service'}</button>${p.connected?`<button class="link-button" data-source-remove="${esc(p.id)}">Clear history</button>`:''}</div></article>`).join('')||'<p>No services match that search.</p>'}
+   .sort((a,b)=>Number(preferred.has(b.id))-Number(preferred.has(a.id)));$('#recipe-source-cards').innerHTML=visible.map(p=>`<article class="source-card"><div class="source-card-head"><div><h4>${esc(p.name)}</h4><span class="source-status ${p.connected?'source-imported':''}">${p.connected?'Import history saved':preferred.has(p.id)?'Preferred service':'Import available'}</span></div><div>${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener">Visit service ↗</a>`:''} ${p.help?`<a href="${esc(p.help)}" target="_blank" rel="noopener">Export help ↗</a>`:''}</div></div><p><strong>${esc(p.method)}.</strong> ${esc(p.note)}</p><div class="source-card-foot">${p.connected?`${p.recipe_count||0} recipes added · ${p.last_import?'Last import '+new Date(p.last_import*1000).toLocaleDateString():'No date recorded'}`:'No imports recorded yet'}<button class="secondary" data-source-import="${esc(p.id)}">${p.bulk_export?'Upload library export':'Import from this service'}</button>${p.connected?`<button class="link-button" data-source-remove="${esc(p.id)}">Clear history</button>`:''}</div></article>`).join('')||'<p>No services match that search.</p>'}
  function renderPersonalRecipes(){const rows=(window.PantryImportedRecipes||[]).filter(r=>r.owner===account?.name||r.visibility==='personal');$('#personal-recipe-list').innerHTML=rows.length?rows.map(r=>`<div class="account-row"><span><strong>${esc(r.name)}</strong> · ${esc(r.source||'Recipe import')} · ${r.visibility==='personal'?'Private':'Shared with household'}</span>${r.guided?`<button class="secondary" data-edit-guided="${esc(r.id)}">Edit recipe</button>`:''}<button class="secondary" data-plan-recipe="${esc(r.id)}">Plan meal</button><button class="secondary" data-recipe-remove="${esc(r.id)}">Remove</button></div>`).join(''):'<p class="empty">Your imported recipes will appear here. They stay private unless you choose to share them.</p>'}
  async function loadSettings(){if(!account)return;try{const d=await api('settings');window.PantryUserSettings=d.settings||{};const form=$('#user-settings-form');for(const key of profileFields)form.elements[key].value=d.settings[key]||'';
   providerChoices($('#profile-recipe-services'),recipeProviders,d.settings.recipe_services||[]);
   renderSources($('#recipe-source-search').value)}catch(e){showError('#settings-status',e)}}
  $('#user-settings-form').onsubmit=async e=>{e.preventDefault();if(!ensureAccount())return;const settings=formProfile(e.target);try{const result=await api('settings','PUT',{settings});$('#settings-status').textContent='Saved to your account.';window.PantryUserSettings=result.settings;render();renderSources($('#recipe-source-search').value)}catch(err){showError('#settings-status',err)}};
- document.addEventListener('click',async e=>{const source=e.target.closest('[data-source-import]');if(source){$('#recipe-provider').value=source.dataset.sourceImport;$('#recipe-share-home').checked=false;if(activeMode==='home')$('.mode-switch [data-mode=kitchen]').click();goto('recipes');$('#recipe-import-tools').scrollIntoView({behavior:'smooth',block:'center'});if(['paprika','pepperplate','cookbook'].includes(source.dataset.sourceImport))$('#recipe-file').click();else $('#recipe-url').focus();return}const removeSource=e.target.closest('[data-source-remove]');if(removeSource){const provider=removeSource.dataset.sourceRemove;try{await api('recipe-sources?provider='+encodeURIComponent(provider),'DELETE');await loadSources();toast('Source removed. Imported recipes remain in your library.')}catch(err){showError('#source-status',err)}return}const removeRecipe=e.target.closest('[data-recipe-remove]');if(removeRecipe){if(!confirm('Remove this recipe from PantriPortal?'))return;try{await api('recipes/'+encodeURIComponent(removeRecipe.dataset.recipeRemove),'DELETE');await loadRecipes();await loadSources();renderPersonalRecipes();toast('Recipe removed.')}catch(err){toast(err.message)}}});
+ document.addEventListener('click',async e=>{const source=e.target.closest('[data-source-import]');if(source){$('#recipe-provider').value=source.dataset.sourceImport;$('#recipe-share-home').checked=false;if(activeMode==='home')$('.mode-switch [data-mode=kitchen]').click();goto('recipes');$('#recipe-import-tools').scrollIntoView({behavior:'smooth',block:'center'});if(recipeProviders.some(p=>p.id===source.dataset.sourceImport&&p.bulk_export))$('#recipe-file').click();else $('#recipe-url').focus();return}const removeSource=e.target.closest('[data-source-remove]');if(removeSource){const provider=removeSource.dataset.sourceRemove;try{await api('recipe-sources?provider='+encodeURIComponent(provider),'DELETE');await loadSources();toast('Source removed. Imported recipes remain in your library.')}catch(err){showError('#source-status',err)}return}const removeRecipe=e.target.closest('[data-recipe-remove]');if(removeRecipe){if(!confirm('Remove this recipe from PantriPortal?'))return;try{await api('recipes/'+encodeURIComponent(removeRecipe.dataset.recipeRemove),'DELETE');await loadRecipes();await loadSources();renderPersonalRecipes();toast('Recipe removed.')}catch(err){toast(err.message)}}});
  async function loadRecipes(){if(!account){window.PantryImportedRecipes=[];render();openRecipeFromHash();return}try{window.PantryImportedRecipes=(await api('recipes')).recipes;render();renderPersonalRecipes();openRecipeFromHash()}catch(e){$('#recipe-import-status').textContent=e.message}}
  window.PantryRequestRecipeImage=async function(id,onUpdate){if(!account)return;try{const request=await api('recipes/'+encodeURIComponent(id)+'/image','POST',{});if(request.image){const recipe=window.PantryImportedRecipes.find(r=>r.id===id);if(recipe){recipe.image=request.image;recipe.image_generated=request.image_generated;render()}onUpdate?.(request.image,'Dish image ready.');return}onUpdate?.('',"Creating a finished-dish image locally. This can take a little while…");for(let attempt=0;attempt<150;attempt++){await new Promise(resolve=>setTimeout(resolve,2000));const job=await api('recipes/image-job?job='+encodeURIComponent(request.job));if(job.state==='complete'){const recipe=window.PantryImportedRecipes.find(r=>r.id===id),image=job.result?.image||recipe?.image||'';if(recipe&&image){recipe.image=image;recipe.image_generated=true;render()}onUpdate?.(image,'Dish image ready.');return}if(job.state==='failed')throw new Error((job.code?'['+job.code+'] Reference '+job.reference+' · ':'')+(job.error||'The dish image could not be created.'))}onUpdate?.('',"The image is still being created. Reopen this recipe in a moment to check again.")}catch(e){onUpdate?.('',e.message||'Dish image could not be created right now.')}};
  $('#location-form').onsubmit=async e=>{e.preventDefault();if(!ensureAccount())return;const b=e.target.querySelector('[type=submit]'),status=$('#location-status');busy(b,true);status.textContent='';try{await api('locations','POST',{name:$('#location-name').value.trim(),mode:$('#location-mode').value});$('#location-name').value='';await loadLocations();toast('Storage location added for your household.')}catch(err){showError('#location-status',err)}finally{busy(b,false)}};
@@ -300,7 +335,36 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
  $('#refresh-recipes').onclick=async()=>{await loadRecipes();toast('Recipe matches refreshed from your household stock.')};
  $('#recipe-import-url').onclick=async()=>{if(!ensureAccount())return;const input=$('#recipe-url'),status=$('#recipe-import-status');if(!input.value.trim()){status.textContent='Paste a public recipe link first.';return}busy($('#recipe-import-url'),true);status.textContent='Reading the public recipe page…';try{const provider=$('#recipe-provider').value,visibility=$('#recipe-share-home').checked?'household':'personal';const d=await api('recipes/import-url','POST',{url:input.value.trim(),provider,visibility});input.value='';await loadRecipes();await loadSources();status.textContent='Added “'+d.recipe.name+'” to your '+(visibility==='personal'?'private':'household')+' recipe library.'}catch(e){status.textContent=e.message}finally{busy($('#recipe-import-url'),false)}};
  function parseCSV(text){const rows=[];let row=[],cell='',quoted=false;for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){cell+='"';i++}else if(c==='"')quoted=false;else cell+=c}else if(c==='"')quoted=true;else if(c===','){row.push(cell);cell=''}else if(c==='\n'){row.push(cell);rows.push(row);row=[];cell=''}else if(c!=='\r')cell+=c}if(cell||row.length){row.push(cell);rows.push(row)}if(rows.length<2)return[];const headers=rows.shift().map(x=>x.trim().toLowerCase());return rows.filter(r=>r.some(Boolean)).map(r=>Object.fromEntries(headers.map((h,i)=>[h,r[i]||'']))).map(r=>({name:r.name||r.title||r.recipename||r['recipe name'],ingredients:r.ingredients||r.ingredient||r['recipe ingredients'],instructions:r.instructions||r.directions||r.method,url:r.url||r.source_url,source:r.source||r.website||'Recipe file',image:r.image||r.image_url||r.recipe_image||r.photo,totalTime:r.total_time||r.totaltime||r['total time'],prepTime:r.prep_time||r.preptime||r['prep time'],cookTime:r.cook_time||r.cooktime||r['cook time'],yield:r.yield||r.servings,category:r.category||r.recipe_category,cuisine:r.cuisine||r.recipe_cuisine,author:r.author,keywords:r.keywords,rating:r.rating||r.rating_value,ratingCount:r.rating_count||r.review_count}))}
- $('#recipe-file').onchange=async e=>{if(!e.target.files[0])return;if(!ensureAccount()){e.target.value='';return}const file=e.target.files[0],status=$('#recipe-import-status');try{if(file.size>16_000_000)throw new Error('Choose a recipe export smaller than 16 MB.');const lower=file.name.toLowerCase();let data;if(lower.endsWith('.csv'))data=parseCSV(await file.text());else if(lower.endsWith('.json')){data=JSON.parse(await file.text());if(!Array.isArray(data))data=data.recipes||data.items||[data]}else{status.textContent='Reading the export file…';const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));data=(await api('recipes/parse-export','POST',{filename:file.name,file:btoa(binary)})).recipes}if(!Array.isArray(data)||!data.length)throw new Error('No recipes were found in that file.');const normalized=data.map(r=>({...r,source:r.source||file.name}));const provider=$('#recipe-provider').value,visibility=$('#recipe-share-home').checked?'household':'personal';const d=await api('recipes/import','POST',{recipes:normalized,provider,visibility});await loadRecipes();await loadSources();status.textContent=`Imported ${d.added} recipe${d.added===1?'':'s'} into your ${visibility==='personal'?'private':'household'} library.`}catch(err){status.textContent=err.message||'This recipe file could not be imported.'}finally{e.target.value=''}};
+ $('#recipe-file').onchange=async e=>{
+  const input=e.target,file=input.files[0];
+  if(!file)return;
+  if(!ensureAccount()){input.value='';return}
+  const status=$('#recipe-import-status'),provider=$('#recipe-provider').value;
+  const visibility=$('#recipe-share-home').checked?'household':'personal';
+  busy(input,true);
+  status.textContent='Importing '+file.name+'…';
+  try{
+   if(file.size>16_000_000)throw new Error('Choose a recipe export smaller than 16 MB.');
+   const lower=file.name.toLowerCase();
+   let result;
+   if(lower.endsWith('.csv')||lower.endsWith('.json')){
+    let data=lower.endsWith('.csv')?parseCSV(await file.text()):JSON.parse(await file.text());
+    if(data&&!Array.isArray(data))data=data.recipes||data.items||[data];
+    if(!Array.isArray(data)||!data.length)throw new Error('No recipes were found in that file.');
+    const recipes=data.map(recipe=>({...recipe,source:recipe.source||file.name}));
+    result=await api('recipes/import','POST',{recipes,provider,visibility});
+   }else{
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    let binary='';
+    for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+    result=await api('recipes/import-export','POST',{filename:file.name,file:btoa(binary),provider,visibility});
+   }
+   await loadRecipes();await loadSources();
+   status.textContent=result.duplicate?'This export was already imported.':`Imported ${result.added} recipe${result.added===1?'':'s'} into your ${visibility==='personal'?'private':'household'} library.`;
+  }catch(error){status.textContent=error.message||'This recipe file could not be imported.'}
+  finally{input.value='';busy(input,false)}
+ };
+
  $('#recipe-import-paste').onclick=async()=>{if(!ensureAccount())return;const raw=$('#recipe-paste-text').value.trim(),status=$('#recipe-import-status');if(!raw){status.textContent='Paste a recipe first.';return}const sections=raw.split(/\n\s*\n/).map(s=>s.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)).filter(s=>s.length),name=sections[0]?.[0]||'',ingredients=sections.length>1?sections[0].slice(1):[],instructions=sections.slice(1).flat();if(!name||!ingredients.length||!instructions.length){status.textContent='Use this format: title, ingredient lines, a blank line, then cooking steps.';return}const provider=$('#recipe-provider').value,visibility=$('#recipe-share-home').checked?'household':'personal';try{const d=await api('recipes/import','POST',{recipes:[{name,ingredients,instructions,source:'Pasted recipe'}],provider,visibility});$('#recipe-paste-text').value='';await loadRecipes();await loadSources();status.textContent=`Added “${d.recipes[0].name}” to your ${visibility==='personal'?'private':'household'} recipe library.`}catch(err){status.textContent=err.message||'The recipe could not be imported.'}};
  function adminPage(){$$('.section').forEach(x=>x.classList.toggle('active',x.id==='admin'));$$('.nav button').forEach(x=>x.classList.toggle('active',x.id==='admin-nav'));$('#page-title').textContent='Product images';$('#page-sub').textContent='Check, repair, and review photos across saved inventories.'}
 let adminItems=[];

@@ -97,3 +97,7 @@ Initialization adds the private `password_alerts` queue. Password changes commit
 ## Signup profiles and recipe onboarding (0.19.0)
 
 Initialization adds `pending_signup_profiles` without changing prior pending links or users. Signup saves the name and optional recipe preferences only when the recipient verifies the email link. The web onboarding flow opens the recipe-services dashboard after sign-in. Users select providers and import supported recipe exports or public links. No third-party credentials are collected or used.
+
+## Recipe service picker and archive import (0.19.1)
+
+Signup and account settings use a searchable service picker. The single-request archive import accepts up to 1,500 recipes within existing file and expansion limits, saves privately by default, and records identical uploads so a retry cannot create duplicates. The legacy parse and JSON import routes remain available. This release requires no database schema changes.
