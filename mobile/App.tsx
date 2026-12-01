@@ -188,8 +188,8 @@ function Login({ onSignedIn }: { onSignedIn: (user: User) => void }) {
           fields={[
             {
               key: "name",
-              label: "Username (3–40 letters, numbers, . _ -)",
-              maxLength: 40,
+              label: register ? "Username (optional)" : "Username or email",
+              maxLength: register ? 40 : 254,
             },
             {
               key: "password",
@@ -199,6 +199,7 @@ function Login({ onSignedIn }: { onSignedIn: (user: User) => void }) {
             },
             ...(register
               ? [
+                  { key: "email", label: "Email address", maxLength: 254 },
                   {
                     key: "join_code",
                     label: "Household invite code (optional)",
@@ -210,10 +211,11 @@ function Login({ onSignedIn }: { onSignedIn: (user: User) => void }) {
           onSave={async (d) =>
             onSignedIn(
               await signIn(
-                d.name.trim().toLowerCase(),
+                (d.name || "").trim().toLowerCase(),
                 d.password,
                 register,
                 d.join_code || "",
+                d.email || "",
               ),
             )
           }

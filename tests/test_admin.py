@@ -1,4 +1,5 @@
 import unittest,json,secrets,time,urllib.request,urllib.error,tarfile,io,base64,sqlite3
+import test_app
 from test_app import AppTests,server,client
 from unittest.mock import patch,MagicMock
 from PIL import Image
@@ -37,7 +38,7 @@ class AdministrationTests(unittest.TestCase):
    for sql in ['DELETE FROM users WHERE id=?',"UPDATE users SET role='user' WHERE id=?","UPDATE users SET disabled=1 WHERE id=?","UPDATE users SET approved=0 WHERE id=?","UPDATE users SET name='replacement' WHERE id=?"]:
     with self.assertRaises(sqlite3.IntegrityError):
      with server.db() as c:c.execute(sql,(self.user_id,))
-   self.call(client(),'/api/register','POST',{'name':'DColanduno','password':secrets.token_urlsafe(24)},status=409)
+   test_app.AppTests.begin_signup(self,client(),{'name':'DColanduno','password':secrets.token_urlsafe(24)},status=409)
    self.assertTrue(next(u for u in self.ops('users')['users'] if u['id']==self.user_id)['primary_admin'])
    server.init();self.assertTrue(self.call(self.user,'/api/me')['full_admin'])
   finally:

@@ -19,12 +19,13 @@ class AccountRecoveryTests(unittest.TestCase):
         self.user = client()
         self.admin = client()
         self.credentials = {'name': 'test_' + secrets.token_hex(6), 'password': secrets.token_urlsafe(24)}
-        self.csrf = self.call(self.user, '/api/register', 'POST', self.credentials)['csrf']
+        self.csrf = test_app.AppTests.complete_signup(self, self.user, self.credentials)['csrf']
         admin = self.register(self.admin)
         self.admin_csrf = admin['csrf']
         with server.db() as c:
             c.execute("UPDATE users SET role='admin' WHERE name=?", (admin['name'],))
             self.uid = c.execute('SELECT id FROM users WHERE name=?', (self.credentials['name'],)).fetchone()[0]
+            c.execute('DELETE FROM recovery_addresses WHERE user_id=?', (self.uid,))
 
     def test_enroll_forgot_reset_and_admin_reset(self):
         sent = []
@@ -50,7 +51,7 @@ class AccountRecoveryTests(unittest.TestCase):
 
             ready.clear()
             anonymous = client()
-            expected = self.call(anonymous, '/api/account/forgot', 'POST', {'name': self.credentials['name']}, status=202)
+            expected = self.call(anonymous, '/api/account/forgot', 'POST', {'name': enrollment['email'].upper()}, status=202)
             self.assertTrue(ready.wait(5))
             email, kind, reset = sent.pop()
             self.assertEqual((email, kind), (enrollment['email'], 'reset'))

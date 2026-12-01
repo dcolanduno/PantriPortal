@@ -96,11 +96,12 @@ export async function signIn(
   password: string,
   register: boolean,
   join_code: string,
+  email = "",
 ) {
   const data = await request(
     "/api/mobile/" + (register ? "register" : "login"),
     "POST",
-    { name, password, join_code },
+    { name, password, join_code, ...(register ? { email } : {}) },
   );
   if (data.pending) throw new Error(data.message);
   if (!data.session_token || !data.csrf)

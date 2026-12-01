@@ -24,17 +24,27 @@ class AppTests(unittest.TestCase):
   server.RATE.clear();self.a=client();self.b=client()
   self.ua=self.register(self.a);self.ub=self.register(self.b)
  def test_health_reports_the_running_version_and_build(self):
-  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.17.2','build':server.release_build()})
+  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.18.0','build':server.release_build()})
  def call(self,c,path,method='GET',data=None,csrf='',status=200,origin=None):
   req=urllib.request.Request(self.base+path,method=method,data=json.dumps(data).encode() if data is not None else None,headers={'Content-Type':'application/json','Origin':origin or self.base,'X-CSRF-Token':csrf})
   try:r=c.open(req,timeout=20)
   except urllib.error.HTTPError as e:r=e
   self.assertEqual(r.status,status,path)
   return json.loads(r.read())
+ def begin_signup(self,c,data,status=202,path='/api/register'):
+  data=dict(data,email=data.get('email') or data['name']+'@example.net')
+  with patch.object(server.recovery,'configured',return_value=True),patch.object(server.recovery,'deliver') as deliver:
+   response=self.call(c,path,'POST',data,status=status)
+  return response,deliver.call_args.args[2] if deliver.called else None
+ def complete_signup(self,c,data,path='/api/register'):
+  _,token=AppTests.begin_signup(self,c,data,path=path)
+  result=self.call(c,'/api/account/signup','POST',{'token':token,'password':data['password']})
+  if result['pending_approval']:return result
+  return self.call(c,path.removesuffix('register')+'login','POST',data)
  def register(self,c,setup=None):
   data={'name':'test_'+secrets.token_hex(6),'password':secrets.token_urlsafe(24)}
   if setup:data['setup']=setup
-  return self.call(c,'/api/register','POST',data)
+  return AppTests.complete_signup(self,c,data)
  def add(self,**kw):
   d={'name':'Canned beans','barcode':'0123456789012','location':'Pantry','unit':'cans','qty':2}
   d.update(kw);return self.call(self.a,'/api/items','POST',d,self.ua['csrf'],201)
@@ -141,7 +151,7 @@ class AppTests(unittest.TestCase):
   token=secrets.token_urlsafe(32)
   with server.db() as c:c.execute('INSERT OR REPLACE INTO config VALUES(?,?)',('admin_setup',server.hashlib.sha256(token.encode()).hexdigest()))
   admin=client();ua=self.register(admin,token)
-  self.assertEqual(ua['role'],'admin');self.call(client(),'/api/register','POST',{'name':'extra_'+secrets.token_hex(4),'password':secrets.token_urlsafe(24),'setup':token},status=403)
+  self.assertEqual(ua['role'],'admin');self.begin_signup(client(),{'name':'extra_'+secrets.token_hex(4),'password':secrets.token_urlsafe(24),'setup':token},status=403)
   users=self.call(admin,'/api/admin/users')['users'];me=next(u for u in users if u['name']==ua['name'])
   # Remove any earlier test admins so this case checks the last-admin guard.
   with server.db() as c:c.execute("UPDATE users SET role='user' WHERE id<>?",(me['id'],))

@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.17.2'
+APP_VERSION='0.18.0'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -570,47 +570,31 @@ class Handler(BaseHTTPRequestHandler):
    from local_images import ready
    return self.send(200,{'local_images':ready()})
   if p=='/api/me' and self.command=='GET':
-   u=self.user(False);return self.send(200,{'name':u['name'],'role':u['role'],'permissions':sorted(ops.permissions(u)),'full_admin':ops.full_admin(u),'home_role':u['home_role'],'home_name':u['home_name'],'join_code':u['join_code'] if u['home_role']=='admin' else None,'csrf':u['csrf']} if u else {'name':None})
+   u=self.user(False)
+   if not u:return self.send(200,{'name':None})
+   with db() as c:verified=c.execute('SELECT 1 FROM recovery_addresses WHERE user_id=?',(u['user_id'],)).fetchone() is not None
+   return self.send(200,{'email_verified':verified,'name':u['name'],'role':u['role'],'permissions':sorted(ops.permissions(u)),'full_admin':ops.full_admin(u),'home_role':u['home_role'],'home_name':u['home_name'],'join_code':u['join_code'] if u['home_role']=='admin' else None,'csrf':u['csrf']})
   if recovery.public(self,p,ip,globals()):return
   mobile_auth=p in ('/api/mobile/register','/api/mobile/login')
   if mobile_auth:p=p.replace('/api/mobile/','/api/')
   if p in ('/api/register','/api/login') and self.command=='POST':
    limit('auth:'+ip,15,900);d=self.body();name=d.get('name','');password=d.get('password','')
-   if not isinstance(name,str) or not re.fullmatch('[a-zA-Z0-9_.-]{3,40}',name) or not isinstance(password,str) or not 12<=len(password)<=128:raise Problem(400,'Use a 3–40 character username and a password of at least 12 characters.')
-   name=name.lower()
+   if p.endswith('register'):
+    return recovery.register(self,d,globals())
+   if not recovery.valid_identifier(name) or not isinstance(password,str) or not 12<=len(password)<=128:
+    raise Problem(400,'Enter your username or verified email and your password.')
    with db() as c:
     c.execute('BEGIN IMMEDIATE')
-    if p.endswith('register'):
-     if name.casefold()=='dcolanduno':raise Problem(409,'This account name is reserved for the main administrator.')
-     role='user';setup=d.get('setup','')
-     if setup:
-      row=c.execute("SELECT value FROM config WHERE key='admin_setup'").fetchone()
-      if not isinstance(setup,str) or not row or not row['value'] or not hmac.compare_digest(hashlib.sha256(setup.encode()).hexdigest(),row['value']):raise Problem(403,'This administrator setup link is invalid or was already used.')
-      role='admin'
-     code=d.get('join_code','');home=None;home_role='admin';approved=1
-     if code:
-      if not isinstance(code,str):raise Problem(400,'Enter a household invite code.')
-      home=c.execute('SELECT * FROM homes WHERE join_code=?',(code.strip().upper(),)).fetchone()
-      if not home:raise Problem(404,'That household invite code was not recognized.')
-      home_id=home['id'];home_role='member';approved=0
-     else:home_id=secrets.token_hex(12)
-     uid=secrets.token_hex(16);salt=secrets.token_hex(16)
-     if not code:c.execute('INSERT INTO homes VALUES(?,?,?,?)',(home_id,name+"'s Home",secrets.token_urlsafe(9)[:12].upper(),time.time()))
-     try:c.execute('INSERT INTO users(id,name,salt,password,role,created,home_id,home_role,approved) VALUES(?,?,?,?,?,?,?,?,?)',(uid,name,salt,pw(password,salt),role,time.time(),home_id,home_role,approved))
-     except sqlite3.IntegrityError:raise Problem(409,'That username is already taken.')
-     if not approved:return self.send(202,{'pending':True,'name':name,'message':'Account created. A household administrator must approve your request before you can sign in.'})
-     if role=='admin':c.execute("UPDATE config SET value='' WHERE key='admin_setup'");(DATA/'admin-setup-token').unlink(missing_ok=True)
-    else:
-     row=c.execute('SELECT * FROM users WHERE name=?',(name,)).fetchone();calculated=pw(password,row['salt'] if row else '00'*16)
-     if not row or not hmac.compare_digest(calculated,row['password']):
-      self.actor={'user_id':row['id'] if row else '', 'name':'Sign-in attempt: '+name}
-      raise Problem(401,'Username or password was not recognized.')
-     if row['disabled']:raise Problem(403,'This account has been disabled. Contact an administrator.')
-     if not row['approved']:raise Problem(403,'Your request to join this household is waiting for administrator approval.')
-     uid=row['id'];role=row['role']
+    row=recovery.find_user(c,name)
+    calculated=pw(password,row['salt'] if row else '00'*16)
+    if not row or not hmac.compare_digest(calculated,row['password']):
+     raise Problem(401,'Username, email or password was not recognized.')
+    if row['disabled']:raise Problem(403,'This account has been disabled. Contact an administrator.')
+    if not row['approved']:raise Problem(403,'Your request to join this household is waiting for administrator approval.')
+    uid=row['id'];role=row['role'];name=row['name']
     token=secrets.token_urlsafe(32);csrf=secrets.token_urlsafe(24);c.execute('DELETE FROM sessions WHERE expires<?',(time.time(),));c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),uid,csrf,time.time()+30*86400))
    self.actor={'user_id':uid,'name':name,'role':role}
-   return self.send(200,{'name':name,'role':role,'permissions':sorted(ops.permissions(self.actor)),'home_role':home_role if p.endswith('register') else row['home_role'],'csrf':csrf,**({'session_token':token} if mobile_auth else {})},{'Set-Cookie':'pp_account='+token+'; Path=/'+COOKIE_SECURE+'; HttpOnly; SameSite=Strict; Max-Age=2592000'})
+   return self.send(200,{'name':name,'role':role,'permissions':sorted(ops.permissions(self.actor)),'home_role':row['home_role'],'csrf':csrf,**({'session_token':token} if mobile_auth else {})},{'Set-Cookie':'pp_account='+token+'; Path=/'+COOKIE_SECURE+'; HttpOnly; SameSite=Strict; Max-Age=2592000'})
   if p=='/api/products' and self.command=='GET':
    limit('lookup:'+ip,30,60);code=q.get('barcode',[''])[0];query=q.get('q',[''])[0].strip();source=q.get('source',['food'])[0]
    if code and not re.fullmatch(r'\d{8,14}',code):raise Problem(400,'Enter an 8–14 digit barcode.')

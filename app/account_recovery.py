@@ -29,6 +29,12 @@ def initialize(api):
             digest TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             kind TEXT NOT NULL, email TEXT NOT NULL, salt TEXT NOT NULL, expires REAL NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS pending_signups(
+            digest TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, salt TEXT NOT NULL,
+            password TEXT NOT NULL, invite TEXT NOT NULL, setup TEXT NOT NULL, expires REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS pending_signups_expiry ON pending_signups(expires);
+        CREATE INDEX IF NOT EXISTS recovery_email_lookup ON recovery_addresses(lower(email));
         CREATE INDEX IF NOT EXISTS recovery_links_user ON recovery_links(user_id, kind);
         """)
 
@@ -41,11 +47,11 @@ def deliver(email, kind, token):
     message = EmailMessage()
     message['From'] = os.environ['PANTRY_SMTP_FROM']
     message['To'] = email
-    message['Subject'] = 'Verify your PantriPortal recovery email' if kind == 'verify' else 'Reset your PantriPortal password'
+    message['Subject'] = 'Verify your new PantriPortal account' if kind == 'signup' else 'Verify your PantriPortal recovery email' if kind == 'verify' else 'Reset your PantriPortal password'
     message.set_content(
         f"{message['Subject']} by opening this single-use link:\n\n"
         f"https://www.pantriportal.com/#{kind}-account={token}\n\n"
-        f"The link expires in {60 if kind == 'verify' else 30} minutes. "
+        f"The link expires in {30 if kind == 'reset' else 60} minutes. "
         "If you did not expect this email, you can ignore it."
     )
     with smtplib.SMTP(os.environ['PANTRY_SMTP_HOST'], int(os.getenv('PANTRY_SMTP_PORT', '587')), timeout=8) as smtp:
@@ -54,6 +60,123 @@ def deliver(email, kind, token):
         if username:
             smtp.login(username, os.environ['PANTRY_SMTP_PASSWORD'])
         smtp.send_message(message)
+
+
+USERNAME = re.compile(r'[a-zA-Z0-9_.-]{3,40}')
+
+
+def valid_email(email):
+    if not isinstance(email, str) or len(email) > 254 or not EMAIL.fullmatch(email):
+        return False
+    local, domain = email.split('@')
+    return (len(local) <= 64 and not local.startswith('.') and not local.endswith('.')
+            and '..' not in local and all(0 < len(label) <= 63 and not label.startswith('-')
+                                         and not label.endswith('-') for label in domain.split('.')))
+
+
+def valid_identifier(name):
+    return isinstance(name, str) and (USERNAME.fullmatch(name) or valid_email(name))
+
+
+def find_user(c, identifier):
+    identifier = identifier.lower()
+    if '@' not in identifier:
+        return c.execute('SELECT * FROM users WHERE name=?', (identifier,)).fetchone()
+    rows = c.execute(
+        """SELECT u.* FROM users u JOIN recovery_addresses a ON a.user_id=u.id
+           WHERE lower(a.email)=? LIMIT 2""", (identifier,)
+    ).fetchall()
+    return rows[0] if len(rows) == 1 else None
+
+
+def require_unique_email(c, email, problem, uid=''):
+    if c.execute('SELECT 1 FROM recovery_addresses WHERE lower(email)=? AND user_id<>?',
+                 (email.lower(), uid)).fetchone():
+        raise problem(409, 'This email address is already verified for another account.')
+
+
+def signup_options(c, name, invite, setup, problem):
+    if name == 'dcolanduno':
+        raise problem(409, 'This account name is reserved for the main administrator.')
+    if setup:
+        row = c.execute("SELECT value FROM config WHERE key='admin_setup'").fetchone()
+        if not row or not row['value'] or not hmac.compare_digest(setup, row['value']):
+            raise problem(403, 'This administrator setup link is invalid or was already used.')
+    if c.execute('SELECT 1 FROM users WHERE name=?', (name,)).fetchone():
+        raise problem(409, 'That username is already taken.')
+    if not invite:
+        return None
+    home = c.execute('SELECT id FROM homes WHERE join_code=?', (invite,)).fetchone()
+    if not home:
+        raise problem(404, 'That household invite code was not recognized.')
+    return home['id']
+
+
+def register(h, data, api):
+    problem = api['Problem']
+    name, email, password = data.get('name', ''), data.get('email'), data.get('password')
+    invite, setup = data.get('join_code', ''), data.get('setup', '')
+    if not isinstance(name, str) or (name and not USERNAME.fullmatch(name)):
+        raise problem(400, 'Use a 3–40 character username or leave it blank.')
+    if not isinstance(password, str) or not 12 <= len(password) <= 128:
+        raise problem(400, 'Use a password of 12–128 characters.')
+    if not valid_email(email):
+        raise problem(400, 'Enter a valid email address to create your account.')
+    if not isinstance(invite, str) or len(invite) > 30:
+        raise problem(400, 'Enter a household invite code.')
+    if not isinstance(setup, str) or len(setup) > 128:
+        raise problem(403, 'This administrator setup link is invalid or was already used.')
+    name = name.lower() if name else 'member-' + secrets.token_hex(10)
+    invite, setup = invite.strip().upper(), digest(setup) if setup else ''
+    require_mail(problem)
+    api['limit']('signup-email:' + digest(email.lower()), 5, 3600)
+    token, salt, now = secrets.token_urlsafe(32), secrets.token_hex(16), time.time()
+    with api['db']() as c:
+        c.execute('BEGIN IMMEDIATE')
+        signup_options(c, name, invite, setup, problem)
+        c.execute('DELETE FROM pending_signups WHERE expires<=?', (now,))
+        c.execute('INSERT INTO pending_signups VALUES(?,?,?,?,?,?,?,?)',
+                  (digest(token), name, email, salt, api['pw'](password, salt), invite, setup, now + VERIFICATION_TTL))
+    if not send(api, email, 'signup', token, h.request_id):
+        require_mail(problem, failed=True)
+    h.send(202, {'pending': True, 'message': 'Check your email for the verification link. Open it and enter the password you chose to finish creating your account.'})
+
+
+def verify_signup(h, data, api):
+    problem = api['Problem']
+    token, password = data.get('token'), data.get('password')
+    if not isinstance(token, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{43}', token):
+        raise problem(400, 'This account link has expired or is invalid.', 'PP-RECOVERY-LINK')
+    if not isinstance(password, str) or not 12 <= len(password) <= 128:
+        raise problem(400, 'Enter the password you chose during signup.')
+    uid = secrets.token_hex(16)
+    with api['db']() as c:
+        c.execute('BEGIN IMMEDIATE')
+        row = c.execute('SELECT * FROM pending_signups WHERE digest=? AND expires>?', (digest(token), time.time())).fetchone()
+        if not row:
+            raise problem(400, 'This account link has expired or is invalid.', 'PP-RECOVERY-LINK')
+        if not hmac.compare_digest(api['pw'](password, row['salt']), row['password']):
+            raise problem(403, 'The signup password was not recognized.')
+        require_unique_email(c, row['email'], problem)
+        home = signup_options(c, row['name'], row['invite'], row['setup'], problem)
+        approved = home is None
+        if approved:
+            home = secrets.token_hex(12)
+            c.execute('INSERT INTO homes VALUES(?,?,?,?)',
+                      (home, row['name'] + "'s Home", secrets.token_urlsafe(9)[:12].upper(), time.time()))
+        role = 'admin' if row['setup'] else 'user'
+        c.execute('INSERT INTO users(id,name,salt,password,role,created,home_id,home_role,approved) VALUES(?,?,?,?,?,?,?,?,?)',
+                  (uid, row['name'], row['salt'], row['password'], role, time.time(), home,
+                   'admin' if approved else 'member', int(approved)))
+        c.execute('INSERT INTO recovery_addresses VALUES(?,?)', (uid, row['email']))
+        c.execute('DELETE FROM pending_signups WHERE digest=?', (row['digest'],))
+        if row['setup']:
+            c.execute("UPDATE config SET value='' WHERE key='admin_setup'")
+    if row['setup']:
+        (api['DATA'] / 'admin-setup-token').unlink(missing_ok=True)
+    h.actor = {'user_id': uid, 'name': row['name']}
+    h.send(200, {'pending_approval': not approved, 'message': 'Email verified. Sign in with your username or email.' if approved else
+               'Email verified. Your household administrator must approve your request before you can sign in.'})
 
 
 def digest(token):
@@ -77,7 +200,8 @@ def send(api, email, kind, token, reference):
         deliver(email, kind, token)
     except (OSError, smtplib.SMTPException, ValueError, KeyError):
         with api['db']() as c:
-            c.execute('DELETE FROM recovery_links WHERE digest=?', (digest(token),))
+            table = 'pending_signups' if kind == 'signup' else 'recovery_links'
+            c.execute(f'DELETE FROM {table} WHERE digest=?', (digest(token),))
         api['ops'].append_event(action='recovery.mail_failed', code='PP-RECOVERY-MAIL',
                                 status=503, reference=reference, message='Recovery email could not be sent.')
         return False
@@ -88,9 +212,11 @@ def forget(api, name, reference):
     try:
         with api['db']() as c:
             c.execute('BEGIN IMMEDIATE')
-            row = c.execute("""SELECT u.id,u.salt,a.email FROM users u
-                JOIN recovery_addresses a ON a.user_id=u.id
-                WHERE u.name=? AND u.approved=1 AND u.disabled=0""", (name,)).fetchone()
+            user = find_user(c, name)
+            if not user or not user['approved'] or user['disabled']:
+                return
+            address = c.execute('SELECT email FROM recovery_addresses WHERE user_id=?', (user['id'],)).fetchone()
+            row = dict(user, email=address['email']) if address else None
             if not row or c.execute("""SELECT 1 FROM recovery_links
                 WHERE user_id=? AND kind='reset' AND expires>?""",
                                     (row['id'], time.time() + TTL - 120)).fetchone():
@@ -106,16 +232,19 @@ def forget(api, name, reference):
 
 
 def public(h, path, ip, api):
-    routes = {'/api/account/forgot', '/api/account/reset', '/api/account/verify'}
+    routes = {'/api/account/forgot', '/api/account/reset', '/api/account/verify', '/api/account/signup'}
     if h.command != 'POST' or path not in routes:
         return False
     problem = api['Problem']
     api['limit']('recovery-public:' + ip, 15, 900)
     data = h.body()
+    if path.endswith('/signup'):
+        verify_signup(h, data, api)
+        return True
     if path.endswith('/forgot'):
         name = data.get('name')
         require_mail(problem)
-        if (isinstance(name, str) and re.fullmatch(r'[a-zA-Z0-9_.-]{3,40}', name)
+        if (valid_identifier(name)
                 and MAIL_SLOTS.acquire(blocking=False)):
             MAIL_POOL.submit(forget, api, name.lower(), h.request_id)
         h.send(202, {'message': 'If the account has a verified recovery email, a reset link will be sent. Contact support if you cannot access your recovery email.'})
@@ -136,6 +265,7 @@ def public(h, path, ip, api):
             raise problem(400, 'This account link has expired or is invalid.', 'PP-RECOVERY-LINK')
         uid = row['user_id']
         if kind == 'verify':
+            require_unique_email(c, row['email'], problem, uid)
             c.execute("""INSERT INTO recovery_addresses VALUES(?,?)
                 ON CONFLICT(user_id) DO UPDATE SET email=excluded.email""", (uid, row['email']))
         else:
@@ -160,7 +290,7 @@ def account(h, user, api):
     api['limit']('recovery-enroll:' + uid, 5, 3600)
     data = h.body()
     email, password = data.get('email'), data.get('password')
-    if not isinstance(email, str) or len(email) > 254 or not EMAIL.fullmatch(email):
+    if not valid_email(email):
         raise problem(400, 'Enter a valid recovery email address.')
     with api['db']() as c:
         c.execute('BEGIN IMMEDIATE')

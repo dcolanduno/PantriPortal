@@ -17,7 +17,7 @@ class MobileTests(unittest.TestCase):
         self.web = client()
         self.name = 'mobile_' + secrets.token_hex(5)
         self.password = secrets.token_urlsafe(24)
-        self.auth = self.call(self.web, '/api/mobile/register', 'POST', {'name': self.name, 'password': self.password})
+        self.auth = webtests.AppTests.complete_signup(self, self.web, {'name': self.name, 'password': self.password}, '/api/mobile/register')
 
     def native(self, path, method='GET', body=None, status=200, token=None, csrf=None):
         req = urllib.request.Request(self.base + path, method=method,
@@ -79,7 +79,7 @@ class MobileTests(unittest.TestCase):
     def test_shared_records_survive_deletion_and_transfer_requires_reauth(self):
         home=self.native('/api/home')
         member_client=client();member_name='member_'+secrets.token_hex(5)
-        self.call(member_client,'/api/register','POST',{'name':member_name,'password':self.password,'join_code':home['join_code']},status=202)
+        self.assertTrue(webtests.AppTests.complete_signup(self, member_client, {'name':member_name,'password':self.password,'join_code':home['join_code']})['pending_approval'])
         member=next(m for m in self.native('/api/home')['members'] if m['name']==member_name)
         self.native('/api/home/approve','POST',{'id':member['id'],'action':'approve'})
         import base64, io
