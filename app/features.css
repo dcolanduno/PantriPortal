@@ -14,3 +14,15 @@ dialog{border:1px solid #dce6d5;border-radius:18px;padding:24px;max-width:620px;
 
 .product-thumb img.photo-fallback,.lookup-card img.photo-fallback,.admin-image-row img.photo-fallback,.ai-image-choice img.photo-fallback,.entry-image-row img.photo-fallback{object-fit:cover;background:#f4f1e8}
 #install-app{white-space:nowrap;font-size:12px;padding:9px 12px}.sidebar #install-app{flex-shrink:0}@media(max-width:900px){.sidebar #install-app{padding:8px 10px;font-size:11px}}
+
+.recipe-import-tools h3 { margin: 0; }
+.recipe-guide-methods, .recipe-guide-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.recipe-guide-methods button[aria-pressed=true] { background: var(--green); color: white; }
+.recipe-guide-steps { display: grid; gap: 10px; padding: 0; margin: 4px 0; list-style: none; counter-reset: recipe-step; }
+.recipe-guide-steps > li { position: relative; counter-increment: recipe-step; border: 1px solid var(--line); background: white; border-radius: 10px; padding: 12px 12px 12px 46px; }
+.recipe-guide-steps > li::before { content: counter(recipe-step); position: absolute; top: 12px; left: 12px; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; background: var(--mint); color: var(--green); font-weight: 700; }
+.recipe-guide-links a { color: var(--green); margin: 6px 0 0; }
+.recipe-guide-steps .checkbox-row { margin: 12px 0; }
+.recipe-guide-result { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.recipe-guide-result p:empty { display: none; }
+.recipe-guide-steps .file-button:focus-within { outline: 2px solid var(--green); outline-offset: 3px; }

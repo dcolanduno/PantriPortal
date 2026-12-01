@@ -36,7 +36,34 @@ button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:12
 <div class="panel"><div class="panel-head"><h3>Cook something good</h3><button class="secondary" data-goto="recipes">All recipes →</button></div><div id="recipe-preview"></div></div></div>
 </section>
 <section class="section" id="inventory"><div class="panel"><div class="panel-head"><h3>Home inventory</h3><button class="primary" id="inventory-add">＋ Add item</button></div><div class="search-row"><input id="search" placeholder="Search item, brand, or category…" aria-label="Search inventory"><button class="secondary" id="scan-open">▦ Scan / photo</button></div><div class="filters" id="filters"><button class="chip active" data-filter="All">All items</button><button class="chip" data-filter="Pantry">Pantry</button><button class="chip" data-filter="Refrigerator">Fridge</button><button class="chip" data-filter="Freezer">Freezer</button><button class="chip" data-filter="Other">Other</button></div><div id="inventory-list" class="inventory-list"></div></div></section>
-<section class="section" id="recipes"><div class="panel"><div class="panel-head"><div><h3>Recipes from your inventory</h3><p class="sub" style="font-size:13px;margin-top:4px">Suggestions match recipe ingredients against your household stock.</p></div><button class="secondary" id="refresh-recipes">↻ Refresh</button></div><div id="recipe-import-tools" class="recipe-import-tools"><div><strong>Bring in your recipes</strong><p>Import a public recipe link, JSON / CSV file, provider ZIP export, or paste recipe details. Imports are private unless you share them with your household.</p></div><label class="form-field">Recipe source<select id="recipe-provider"><option value="other">Other service or website</option></select></label><div class="recipe-import-row"><input id="recipe-url" type="url" placeholder="https://… recipe page" aria-label="Public recipe page URL"><button class="primary" id="recipe-import-url">Import link</button></div><div class="recipe-import-row"><label class="file-button secondary">Import recipe file / ZIP export<input type="file" id="recipe-file" accept=".json,.csv,.zip,.paprikarecipe,.paprikarecipes,.cookbook,.txt,.html,.htm,application/json,text/csv,application/zip,text/plain,text/html"></label><label class="checkbox-row"><input type="checkbox" id="recipe-share-home"> Share these imports with my household</label></div><details class="recipe-paste"><summary>Paste a recipe from an app or website</summary><p>Paste a title, ingredient list, a blank line, then cooking steps. Each ingredient or step should be on its own line.</p><textarea id="recipe-paste-text" rows="7" placeholder="Recipe title&#10;1 cup flour&#10;2 eggs&#10;&#10;Mix ingredients.&#10;Bake until golden."></textarea><button class="secondary" id="recipe-import-paste" type="button">Add pasted recipe</button></details><p class="fine-print">PantriPortal does not collect recipe-site passwords. Direct provider sync requires an official API/OAuth integration; available bulk transfers use the provider's own export file.</p><p id="recipe-import-status" role="status"></p></div><div id="recipe-list"></div></div></section>
+<section class="section" id="recipes"><div class="panel"><div class="panel-head"><div><h3>Recipes from your inventory</h3><p class="sub" style="font-size:13px;margin-top:4px">Suggestions match recipe ingredients against your household stock.</p></div><button class="secondary" id="refresh-recipes">↻ Refresh</button></div><section id="recipe-import-tools" class="recipe-import-tools" aria-labelledby="recipe-import-title">
+ <h3 id="recipe-import-title" tabindex="-1">Import recipes</h3>
+ <label class="form-field">Recipe service<select id="recipe-provider"><option value="other">Other service or website</option></select></label>
+ <div class="recipe-guide-methods" role="group" aria-label="Import method">
+  <button class="secondary" type="button" data-recipe-method="file">Upload a file</button>
+  <button class="secondary" type="button" data-recipe-method="link">Import a link</button>
+  <button class="secondary" type="button" data-recipe-method="paste">Paste a recipe</button>
+ </div>
+ <ol class="recipe-guide-steps">
+  <li><div id="recipe-guide-step"></div><div id="recipe-guide-links" class="recipe-guide-links"></div></li>
+  <li>
+   <strong id="recipe-guide-return"></strong>
+   <p id="recipe-guide-return-text"></p>
+   <label class="checkbox-row"><input type="checkbox" id="recipe-share-home"> Share with my household</label>
+   <div id="recipe-guide-file" class="recipe-import-row">
+    <label class="file-button primary">Choose export file<input type="file" id="recipe-file" accept=".json,.csv,.zip,.paprikarecipe,.paprikarecipes,.cookbook,.txt,.html,.htm,application/json,text/csv,application/zip,text/plain,text/html"></label>
+   </div>
+   <div id="recipe-guide-link" class="recipe-import-row">
+    <input id="recipe-url" type="url" placeholder="https://…" aria-label="Public recipe page URL"><button class="primary" id="recipe-import-url" type="button">Import link</button>
+   </div>
+   <div id="recipe-guide-paste" class="recipe-paste">
+    <textarea id="recipe-paste-text" rows="7" aria-label="Recipe text" placeholder="Recipe title&#10;1 cup flour&#10;2 eggs&#10;&#10;Mix ingredients.&#10;Bake until golden."></textarea>
+    <button class="primary" id="recipe-import-paste" type="button">Add pasted recipe</button>
+   </div>
+  </li>
+ </ol>
+ <div class="recipe-guide-result"><p id="recipe-import-status" role="status"></p><button type="button" class="secondary" id="recipe-import-library" hidden>View my recipe library</button></div>
+</section><div id="recipe-list"></div></div></section>
 <section class="section" id="recipe-detail"><div id="recipe-detail-content"></div></section>
 <section class="section" id="locations"><div class="panel"><div class="panel-head"><div><h3>Storage locations</h3><p class="sub">Add places around your home and keep them in sync for everyone.</p></div><button class="secondary" id="location-add">＋ Add an item</button></div><div class="location-manager"><h4>Add a storage location</h4><form id="location-form" class="location-form"><label class="form-field">Location name<input id="location-name" maxlength="80" required placeholder="e.g. Baking cupboard"></label><label class="form-field">For<select id="location-mode"><option value="kitchen">Kitchen inventory</option><option value="home">Home inventory</option></select></label><button class="primary" type="submit">＋ Add location</button></form><p id="location-status" role="status"></p><div id="custom-location-list"></div></div><h4 class="location-list-heading">Locations in this view</h4><div id="location-list" class="inventory-list"></div></div></section>
 </main></div>
