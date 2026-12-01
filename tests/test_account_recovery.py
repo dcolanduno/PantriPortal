@@ -30,12 +30,13 @@ class AccountRecoveryTests(unittest.TestCase):
     def test_enroll_forgot_reset_and_admin_reset(self):
         sent = []
         ready = threading.Event()
+        alert = threading.Event()
 
         def capture(*args):
             sent.append(args)
             ready.set()
 
-        with patch.dict(os.environ, PANTRY_SMTP_HOST='relay.example', PANTRY_SMTP_FROM='sender@example.net'), patch.object(server.recovery, 'deliver', side_effect=capture):
+        with patch.dict(os.environ, PANTRY_SMTP_HOST='relay.example', PANTRY_SMTP_FROM='sender@example.net'), patch.object(server.recovery, 'deliver', side_effect=capture), patch.object(server.recovery, 'send_message', side_effect=lambda *args: alert.set()):
             enrollment = {'email': 'user@example.net', 'password': self.credentials['password']}
             self.call(self.user, '/api/account/recovery', 'POST', enrollment, self.csrf, 202)
             self.assertIsNone(self.call(self.user, '/api/account/recovery')['email'])
@@ -63,6 +64,7 @@ class AccountRecoveryTests(unittest.TestCase):
             admin_reset = sent.pop()[2]
             new_password = secrets.token_urlsafe(24)
             self.call(anonymous, '/api/account/reset', 'POST', {'token': admin_reset, 'password': new_password})
+            self.assertTrue(alert.wait(5))
             for stale in (admin_reset, reset, verify):
                 error = self.call(anonymous, '/api/account/reset', 'POST', {'token': stale, 'password': new_password}, status=400)
                 self.assertEqual(error['code'], 'PP-RECOVERY-LINK')
@@ -75,6 +77,20 @@ class AccountRecoveryTests(unittest.TestCase):
             self.assertGreaterEqual(logs['total'], 3)
             for secret in (verify, reset, admin_reset, new_password, enrollment['email']):
                 self.assertNotIn(secret, str(logs))
+
+    def test_smtp_465_uses_tls_before_authentication(self):
+        settings = dict(PANTRY_SMTP_HOST='relay.example', PANTRY_SMTP_PORT='465',
+                        PANTRY_SMTP_FROM='sender@example.net', PANTRY_SMTP_USERNAME='sender@example.net',
+                        PANTRY_SMTP_PASSWORD='test-fixture-secret')
+        with patch.dict(os.environ, settings), patch.object(server.recovery.smtplib, 'SMTP_SSL') as relay, patch.object(server.recovery.smtplib, 'SMTP') as plaintext:
+            server.recovery.deliver('user@example.net', 'signup', 'fixture-token')
+            relay.assert_called_once()
+            plaintext.assert_not_called()
+            smtp = relay.return_value.__enter__.return_value
+            smtp.starttls.assert_not_called()
+            smtp.login.assert_called_once_with(settings['PANTRY_SMTP_USERNAME'], settings['PANTRY_SMTP_PASSWORD'])
+            message = smtp.send_message.call_args.args[0]
+            self.assertIn('#signup-account=fixture-token', message.get_content())
 
     def test_relay_failure_removes_token_and_records_code(self):
         with patch.dict(os.environ, PANTRY_SMTP_HOST='relay.example', PANTRY_SMTP_FROM='sender@example.net'), patch.object(server.recovery, 'deliver', side_effect=OSError):

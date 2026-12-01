@@ -43,23 +43,59 @@ def configured():
     return bool(os.getenv('PANTRY_SMTP_HOST') and os.getenv('PANTRY_SMTP_FROM'))
 
 
-def deliver(email, kind, token):
+MAIL_LINKS = {
+    'signup': ('Verify your new PantriPortal account', 60),
+    'verify': ('Verify your PantriPortal recovery email', 60),
+    'reset': ('Reset your PantriPortal password', 30),
+}
+
+
+def send_message(email, subject, body, reference):
     message = EmailMessage()
     message['From'] = os.environ['PANTRY_SMTP_FROM']
     message['To'] = email
-    message['Subject'] = 'Verify your new PantriPortal account' if kind == 'signup' else 'Verify your PantriPortal recovery email' if kind == 'verify' else 'Reset your PantriPortal password'
-    message.set_content(
-        f"{message['Subject']} by opening this single-use link:\n\n"
-        f"https://www.pantriportal.com/#{kind}-account={token}\n\n"
-        f"The link expires in {30 if kind == 'reset' else 60} minutes. "
-        "If you did not expect this email, you can ignore it."
-    )
-    with smtplib.SMTP(os.environ['PANTRY_SMTP_HOST'], int(os.getenv('PANTRY_SMTP_PORT', '587')), timeout=8) as smtp:
-        smtp.starttls(context=ssl.create_default_context())
+    message['Subject'] = subject
+    message['X-PantriPortal-Reference'] = reference
+    message.set_content(body)
+    host = os.environ['PANTRY_SMTP_HOST']
+    port = int(os.getenv('PANTRY_SMTP_PORT', '587'))
+    context = ssl.create_default_context()
+    # Port 465 begins TLS before any SMTP commands. Submission on other
+    # ports requires a successful STARTTLS upgrade before authentication.
+    connection = (smtplib.SMTP_SSL(host, port, timeout=8, context=context)
+                  if port == 465 else smtplib.SMTP(host, port, timeout=8))
+    with connection as smtp:
+        if port != 465:
+            smtp.starttls(context=context)
         username = os.getenv('PANTRY_SMTP_USERNAME')
         if username:
             smtp.login(username, os.environ['PANTRY_SMTP_PASSWORD'])
         smtp.send_message(message)
+
+
+def deliver(email, kind, token):
+    subject, minutes = MAIL_LINKS[kind]
+    send_message(
+        email, subject,
+        f"{subject} by opening this single-use link:\n\n"
+        f"https://www.pantriportal.com/#{kind}-account={token}\n\n"
+        f"The link expires in {minutes} minutes. "
+        "If you did not expect this email, you can ignore it.",
+        secrets.token_hex(8),
+    )
+
+
+def password_alert(api, email, reference):
+    try:
+        send_message(email, 'Your PantriPortal password changed',
+                     'Your PantriPortal password was changed and existing sessions were signed out. '
+                     'If you did not make this change, use Forgot password on PantriPortal or contact support.',
+                     reference)
+    except (OSError, smtplib.SMTPException, ValueError, KeyError):
+        api['ops'].append_event(action='recovery.alert_failed', code='PP-RECOVERY-MAIL',
+                                status=503, reference=reference, message='Password change alert could not be sent.')
+    finally:
+        MAIL_SLOTS.release()
 
 
 USERNAME = re.compile(r'[a-zA-Z0-9_.-]{3,40}')
@@ -274,6 +310,8 @@ def public(h, path, ip, api):
             c.execute('DELETE FROM sessions WHERE user_id=?', (uid,))
         c.execute('DELETE FROM recovery_links WHERE user_id=?', (uid,))
         h.actor = {'user_id': uid, 'name': row['name']}
+    if kind == 'reset' and configured() and MAIL_SLOTS.acquire(blocking=False):
+        MAIL_POOL.submit(password_alert, api, row['email'], h.request_id)
     h.send(200, {'message': 'Recovery email verified.' if kind == 'verify' else 'Password changed. Sign in with your new password.'})
     return True
 
