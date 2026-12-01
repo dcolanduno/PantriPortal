@@ -28,6 +28,8 @@ FAMILIES={
  503:('PP-UNAVAILABLE','A required component is unavailable','A required model, database or runtime component is unavailable.','Run diagnostics. Check the installed dependencies, verified model files, data permissions and available memory.'),
 }
 SPECIAL={
+ 'PP-RECOVERY-LINK':{'status':400,'message':'This account link has expired or is invalid.','meaning':'The link expired, was already used, or no longer matches an active account.','checks':'Request a fresh reset link or sign in and send another verification email. Use the most recent email.'},
+ 'PP-RECOVERY-MAIL':{'status':503,'message':'Recovery email could not be sent.','meaning':'The application could not deliver the email to its configured relay.','checks':'Check private PANTRY_SMTP settings, the TLS certificate, relay credentials and approved sender. Check relay delivery logs using the incident time.'},
  'PP-IMAGE':{'status':503,'message':'The local image generator is unavailable.','meaning':'The image job failed; existing saved images remain unchanged.','checks':'Check model readiness, available RAM and swap, dependency versions and the private service log. Retry the job after fixing the cause.'},
  'PP-CLIENT':{'status':0,'message':'A browser operation failed.','meaning':'The signed-in browser reported a script or unhandled-promise error.','checks':'Refresh the current build. Check asset availability, browser compatibility and connectivity. Use the request reference; no form contents are recorded.'},
  'PP-HEALTH':{'status':503,'message':'An application diagnostic check failed.','meaning':'One or more application components did not pass diagnostics.','checks':'Open Diagnostics for component results. Check database integrity, free disk space, assets, image-model readiness and audit-log integrity.'},
@@ -303,11 +305,29 @@ def handle(h,path,q,user,method_override=None):
  if tail=='overview' and method=='GET':
   grants=permissions(user)
   if not grants:raise _api.Problem(403,'Administrator access is required.')
-  result={'permissions':sorted(grants),'permission_labels':PERMISSIONS,'full_admin':full_admin(user),'version':'0.15.10','content_types':['inventory','recipes','product images','recipe images'],'logging':{'started':True,'retroactive':False,'suppressed_anonymous_events':_suppressed,'policy':'Server actions and signed-in browser error types; no passwords, tokens, bodies or query strings. Repeated anonymous errors are sampled to resist log floods. Logs are append-only and require private host maintenance to archive.'}}
+  result={'permissions':sorted(grants),'permission_labels':PERMISSIONS,'full_admin':full_admin(user),'version':_api.APP_VERSION,'content_types':['inventory','recipes','product images','recipe images'],'logging':{'started':True,'retroactive':False,'suppressed_anonymous_events':_suppressed,'policy':'Server actions and signed-in browser error types; no passwords, tokens, bodies or query strings. Repeated anonymous errors are sampled to resist log floods. Logs are append-only and require private host maintenance to archive.'}}
   if 'audit.read' in grants:
    with _api.db() as c:
     result['events']=c.execute('SELECT count(*) FROM audit_events').fetchone()[0];result['errors_24h']=c.execute("SELECT count(*) FROM audit_events WHERE error_code<>'' AND created>?",(time.time()-86400,)).fetchone()[0]
   h.send(200,result);return True
+ if tail=='metrics' and method=='GET':
+  require(user,'audit.read')
+  days=q.get('days',['7'])[0]
+  if days not in ('1','7','30'):raise _api.Problem(400,'Choose a metrics window of 1, 7 or 30 days.')
+  since=time.time()-int(days)*86400
+  with _api.db() as c:
+   daily=c.execute('''SELECT date(created,'unixepoch') AS day,count(*) AS events,
+     sum(error_code<>'') AS errors,count(DISTINCT nullif(actor_id,'')) AS accounts,
+     round(avg(duration_ms),1) AS average_ms FROM audit_events
+     WHERE created>=? GROUP BY day ORDER BY day DESC''',(since,)).fetchall()
+   routes=c.execute('''SELECT route,count(*) AS events,sum(error_code<>'') AS errors,
+     round(avg(duration_ms),1) AS average_ms,max(duration_ms) AS max_ms FROM audit_events
+     WHERE created>=? AND route<>'' GROUP BY route ORDER BY events DESC,route LIMIT 25''',(since,)).fetchall()
+   errors=c.execute('''SELECT error_code,count(*) AS events,max(created) AS last_seen
+     FROM audit_events WHERE created>=? AND error_code<>'' GROUP BY error_code
+     ORDER BY events DESC,error_code LIMIT 50''',(since,)).fetchall()
+  h.send(200,{'days':int(days),'daily':[dict(r) for r in daily],'routes':[dict(r) for r in routes],
+              'errors':[dict(r) for r in errors],'suppressed_since_start':_suppressed});return True
  if tail=='database' and method=='GET':
   require(user,'database.read')
   with _api.db() as c:
@@ -344,11 +364,11 @@ def handle(h,path,q,user,method_override=None):
  if tail=='users' and method=='GET':
   require(user,'users.read')
   with _api.db() as c:
-   rows=c.execute('SELECT u.id,u.name,u.role,u.approved,u.disabled,u.home_role,u.created,h.name AS home,(SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.expires>?) AS sessions FROM users u LEFT JOIN homes h ON h.id=u.home_id ORDER BY u.name',(time.time(),)).fetchall()
+   rows=c.execute('SELECT u.id,u.name,u.role,u.approved,u.disabled,u.home_role,u.created,h.name AS home,EXISTS(SELECT 1 FROM recovery_addresses a WHERE a.user_id=u.id) AS recovery_verified,(SELECT count(*) FROM sessions s WHERE s.user_id=u.id AND s.expires>?) AS sessions FROM users u LEFT JOIN homes h ON h.id=u.home_id ORDER BY u.name',(time.time(),)).fetchall()
    users=[]
    for row in rows:
     item=dict(row);item['primary_admin']=primary_admin(row,c);item['permissions']=sorted(permissions(row,c));override=c.execute('SELECT * FROM admin_permissions WHERE user_id=?',(row['id'],)).fetchone();item['allow']=json.loads(override['allow_json']) if override else [];item['deny']=json.loads(override['deny_json']) if override else [];users.append(item)
-  h.send(200,{'users':users,'roles':['user','author','admin']});return True
+  h.send(200,{'users':users,'roles':['user','author','admin'],'mail_configured':_api.recovery.configured()});return True
  if tail=='users' and method=='PATCH':
   require(user,'users.manage');d=h.body();target=d.get('id')
   if not isinstance(target,str) or not 1<=len(target)<=80:raise _api.Problem(400,'Choose a valid account identifier.')
@@ -381,6 +401,10 @@ def handle(h,path,q,user,method_override=None):
    if value:clauses.append(column+' LIKE ?');args.append('%'+value+'%')
   query=q.get('q',[''])[0][:120]
   if query:clauses.append('(message LIKE ? OR route LIKE ? OR target LIKE ?)');args.extend(['%'+query+'%']*3)
+  status=q.get('status',[''])[0]
+  if status:
+   if not re.fullmatch(r'[1-5][0-9]{2}|0',status):raise _api.Problem(400,'Choose a valid HTTP status.')
+   clauses.append('status=?');args.append(int(status))
   for key,op in [('from','>='),('to','<=')]:
    value=q.get(key,[''])[0]
    if value:
@@ -451,14 +475,23 @@ def handle(h,path,q,user,method_override=None):
   h.send(200,{'available':available,'provider':entry['id'],'http_status':status,'duration_ms':round((time.monotonic()-started)*1000),'message':'Public website availability only. Account sync and recipe parsing were not tested. Some providers block automated probes.'});return True
  if tail=='content' and method=='GET':
   require(user,'content.read');kind=q.get('kind',['inventory'])[0]
-  with _api.db() as c:
-   if kind=='inventory':rows=c.execute('SELECT i.id,i.body,u.name AS owner FROM items i JOIN users u ON u.id=i.user_id ORDER BY i.updated DESC LIMIT 500').fetchall();records=[dict(json.loads(r['body']),id=r['id'],kind=kind,owner=r['owner']) for r in rows]
-   elif kind=='recipes':
-    records=[]
-    for table in ['recipes','personal_recipes']:
-     for r in c.execute(f'SELECT r.id,r.body,u.name AS owner FROM {table} r LEFT JOIN users u ON u.id=r.owner_id LIMIT 500'):records.append(dict(json.loads(r['body']),id=r['id'],kind=table,owner=r['owner']))
-   else:raise _api.Problem(400,'Choose inventory or recipes.')
-  h.send(200,{'records':records});return True
+  if kind=='inventory':
+   source="SELECT i.id,i.body,u.name AS owner,'inventory' AS kind,i.updated AS timestamp FROM items i JOIN users u ON u.id=i.user_id"
+  elif kind=='recipes':
+   source=" UNION ALL ".join(f"SELECT r.id,r.body,u.name AS owner,'{table}' AS kind,r.created AS timestamp FROM {table} r LEFT JOIN users u ON u.id=r.owner_id" for table in ('recipes','personal_recipes'))
+  else:raise _api.Problem(400,'Choose inventory or recipes.')
+  try:offset=max(0,int(q.get('offset',['0'])[0]))
+  except ValueError:raise _api.Problem(400,'Choose a valid content page.')
+  if offset>2147483647:raise _api.Problem(400,'Choose a valid content page.')
+  search=q.get('q',[''])[0].strip()[:120]
+  query='''WITH records AS ('''+source+''') SELECT id,kind,owner,
+   json_extract(body,'$.name') AS name,json_extract(body,'$.home_section') AS home_section
+   FROM records WHERE instr(lower(coalesce(json_extract(body,'$.name'),'') || ' ' ||
+   coalesce(owner,'') || ' ' || coalesce(json_extract(body,'$.category'),'') || ' ' ||
+   coalesce(json_extract(body,'$.author'),'') || ' ' || coalesce(json_extract(body,'$.keywords'),'')),lower(?))>0
+   ORDER BY timestamp DESC,kind,id LIMIT 51 OFFSET ?'''
+  with _api.db() as c:rows=[dict(row) for row in c.execute(query,(search,offset))]
+  h.send(200,{'records':rows[:50],'has_more':len(rows)>50});return True
  if tail=='content' and method=='PATCH':
   require(user,'content.manage');d=h.body();kind=d.get('kind');table={'inventory':'items','recipes':'recipes','personal_recipes':'personal_recipes'}.get(kind) if isinstance(kind,str) else None
   if not table:raise _api.Problem(400,'Choose a valid content type.')
@@ -467,16 +500,19 @@ def handle(h,path,q,user,method_override=None):
    if not row:raise _api.Problem(404,'Content record not found.')
    old=json.loads(row['body']);before=hashlib.sha256(row['body'].encode()).hexdigest()
    if d.get('revision')!=before:raise _api.Problem(409,'This record changed. Reload it before saving your edit.')
-   fields={'name','brand','category','location','unit','qty','notes','home_section','is_food'} if kind=='inventory' else {'name','description','instructions','notes','time'}
+   fields={'name','brand','category','location','unit','qty','notes','home_section','is_food','weight','bestBy','store','storage'} if kind=='inventory' else {'name','description','instructions','ingredients','notes','time','prepTime','cookTime','totalTime','yield','category','cuisine','keywords','author'}
    changes=d.get('changes',{})
    if not isinstance(changes,dict) or set(changes)-fields:raise _api.Problem(400,'Choose supported content fields.')
    if 'is_food' in changes and not isinstance(changes['is_food'],bool):raise _api.Problem(400,'Choose Kitchen or Home inventory for this item.')
+   if old.get('guided') and set(changes)&{'ingredients','yield'}:
+    raise _api.Problem(409,'Use the guided recipe editor to preserve ingredient links and step photos.')
    updated=dict(old,**changes)
    if kind=='inventory':updated=dict(old,**_api.clean(updated))
    else:
     for key,value in changes.items():
-     if key=='instructions':
-      if not isinstance(value,list) or len(value)>120 or any(not isinstance(line,str) or len(line)>1500 for line in value):raise _api.Problem(400,'Check the recipe instruction lengths.')
+     if key in ('instructions','ingredients'):
+      max_lines,max_length=(120,1500) if key=='instructions' else (150,300)
+      if not isinstance(value,list) or len(value)>max_lines or any(not isinstance(line,str) or len(line)>max_length for line in value):raise _api.Problem(400,'Check the recipe ingredient and instruction lengths.')
      elif not isinstance(value,str) or len(value)>15000:raise _api.Problem(400,'Check the recipe text lengths.')
     if not str(updated.get('name','')).strip():raise _api.Problem(400,'A recipe title is required before saving.')
     if old.get('guided') and 'instructions' in changes:

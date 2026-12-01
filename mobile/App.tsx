@@ -218,6 +218,13 @@ function Login({ onSignedIn }: { onSignedIn: (user: User) => void }) {
             )
           }
         />
+        {!register && (
+          <Button
+            title="Forgot password?"
+            secondary
+            onPress={() => Linking.openURL("https://www.pantriportal.com/#forgot-password")}
+          />
+        )}
         <Button
           title={
             register

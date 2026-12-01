@@ -29,3 +29,9 @@ Private deployment backup: `/var/backups/pantry-portal/admin-20261019T230144Z`.
 Validation: 22 Python tests passed locally and on the production host against isolated test databases; six JavaScript tests passed. Checksums matched. HTTPS health reports version 0.9.0. Application, transfer and Nginx services are active. New public assets return 200; anonymous administrator endpoints and guide downloads return 401; Python sources and the private error catalog return 404.
 
 All pre-existing table records had identical hashes before and after activation, including seven users, eight sessions, twenty items and six media records. No QA account or fixture inventory was imported. Audit integrity passed after activation. The published Home dashboard and default sections were verified in an authenticated browser. Administrator workflows were verified in the isolated local browser fixture and automated tests; a full production browser walkthrough using an administrator account has not been performed.
+
+## Password recovery and activity metrics
+
+Ask users to verify their address from **My dashboard → Manage recovery email** while they can sign in. Full administrators can open **Users and permissions**, select an eligible account, and send a password reset email to its verified address. The link expires after 30 minutes. The user sets a new password and existing sessions end when the link is used. The protected administrator uses self-service recovery. An account without a verified address needs identity-verified support.
+
+**Activity metrics** shows event and error totals by day, the busiest recorded routes with response times, and frequent error codes for 1, 7 or 30 days. Open a code for guidance or search **Activity and error logs** by code, request reference or HTTP status. The Word guide covers recovery and troubleshooting. Metrics use recorded audit events and exclude sampled anonymous traffic.

@@ -138,12 +138,13 @@ class AdministrationTests(unittest.TestCase):
    home=c.execute('SELECT home_id FROM users WHERE id=?',(self.user_id,)).fetchone()[0]
    c.execute('INSERT INTO personal_recipes VALUES(?,?,?,?,?)',(rid,home,self.user_id,json.dumps({'name':'Soup','ingredients':['water'],'instructions':['Heat water']}),time.time()))
   detail=self.ops('content/detail?kind=personal_recipes&id='+rid)
-  self.ops('content','PATCH',{'id':rid,'kind':'personal_recipes','revision':detail['revision'],'changes':{'instructions':['Bring water to a boil','Serve carefully']}})
+  self.ops('content','PATCH',{'id':rid,'kind':'personal_recipes','revision':detail['revision'],'changes':{'instructions':['Bring water to a boil','Serve carefully'],'ingredients':['water','salt'],'category':'Test soups'}})
+  self.assertIn(rid,[record['id'] for record in self.ops('content?kind=recipes&q=Test+soups')['records']])
   detail=self.ops('content/detail?kind=personal_recipes&id='+rid)
   output=io.BytesIO();Image.new('RGB',(32,32),'blue').save(output,format='JPEG')
   uploaded=self.call(self.admin,'/api/upload','POST',{'image':'data:image/jpeg;base64,'+base64.b64encode(output.getvalue()).decode()},self.csrf,201)
   self.ops('content/image','POST',{'id':rid,'kind':'personal_recipes','revision':detail['revision'],'image':uploaded['image']})
-  result=self.ops('content/detail?kind=personal_recipes&id='+rid)['record'];self.assertEqual(len(result['instructions']),2);self.assertNotEqual(result['image'],uploaded['image'])
+  result=self.ops('content/detail?kind=personal_recipes&id='+rid)['record'];self.assertEqual(result['ingredients'],['water','salt']);self.assertEqual(len(result['instructions']),2);self.assertNotEqual(result['image'],uploaded['image'])
   response=MagicMock();response.status=200;response.__enter__.return_value=response;opener=MagicMock();opener.open.return_value=response
   with patch.object(server.ops._api,'validate_public_recipe_url'),patch('urllib.request.build_opener',return_value=opener):self.assertTrue(self.ops('integrations/test','POST',{'provider':'paprika'})['available'])
 

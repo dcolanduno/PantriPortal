@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.16.0'
+APP_VERSION='0.17.0'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS home_locations(home_id TEXT,mode TEXT,name TEXT COLLA
    token=secrets.token_urlsafe(32);f=DATA/'admin-setup-token';f.write_text(token);f.chmod(0o600);c.execute('INSERT INTO config VALUES(?,?)',('admin_setup',hashlib.sha256(token.encode()).hexdigest()))
  DB.chmod(0o600)
  ops.initialize(globals())
+ recovery.initialize(globals())
  kitchen.initialize(globals())
  medicine.initialize(globals())
 def limit(key,n,seconds):
@@ -570,6 +571,7 @@ class Handler(BaseHTTPRequestHandler):
    return self.send(200,{'local_images':ready()})
   if p=='/api/me' and self.command=='GET':
    u=self.user(False);return self.send(200,{'name':u['name'],'role':u['role'],'permissions':sorted(ops.permissions(u)),'full_admin':ops.full_admin(u),'home_role':u['home_role'],'home_name':u['home_name'],'join_code':u['join_code'] if u['home_role']=='admin' else None,'csrf':u['csrf']} if u else {'name':None})
+  if recovery.public(self,p,ip,globals()):return
   mobile_auth=p in ('/api/mobile/register','/api/mobile/login')
   if mobile_auth:p=p.replace('/api/mobile/','/api/')
   if p in ('/api/register','/api/login') and self.command=='POST':
@@ -615,6 +617,10 @@ class Handler(BaseHTTPRequestHandler):
    if not code and not 3<=len(query)<=100:raise Problem(400,'Search with 3–100 characters.')
    return self.send(200,lookup(code,query,source))
   u=self.user();limit('api:'+ip,180,60)
+  if p=='/api/account/recovery' and self.command in ('GET','POST'):
+   return recovery.account(self,u,globals())
+  if p=='/api/admin/ops/users/reset-password' and self.command=='POST':
+   return recovery.admin_reset(self,u,globals())
   if ops.handle(self,p,q,u):return
   if p=='/api/logout' and self.command=='POST':
    with db() as c:c.execute('DELETE FROM sessions WHERE token=?',(u['token'],))
@@ -995,6 +1001,7 @@ class Handler(BaseHTTPRequestHandler):
    except (BrokenPipeError,ConnectionResetError):pass
  do_GET=do_POST=do_PUT=do_PATCH=do_DELETE=handle_request
 import admin_ops as ops
+import account_recovery as recovery
 import kitchen_ops as kitchen
 import medicine_ops as medicine
 if __name__=='__main__':

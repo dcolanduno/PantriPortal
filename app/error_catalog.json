@@ -1,14 +1,5 @@
 [
   {
-    "code": "PP-400-0139B5",
-    "status": 400,
-    "template": "Check the recipe instruction lengths.",
-    "message": "Check the recipe instruction lengths.",
-    "meaning": "A field or request format was rejected.",
-    "checks": "Check the selected provider, supported file format, recipe title and ingredient list. Review archive and field size limits. Keep the original export.",
-    "category": "Check the submitted information"
-  },
-  {
     "code": "PP-400-041418",
     "status": 400,
     "template": "That recipe export archive could not be read.",
@@ -33,6 +24,15 @@
     "message": "Enter a section name, short description, icon and valid display order.",
     "meaning": "A field or request format was rejected.",
     "checks": "Review the Home inventory section name, display order, duplicate names and archived state. Reload current section definitions before retrying.",
+    "category": "Check the submitted information"
+  },
+  {
+    "code": "PP-400-1B6FB0",
+    "status": 400,
+    "template": "Check the recipe ingredient and instruction lengths.",
+    "message": "Check the recipe ingredient and instruction lengths.",
+    "meaning": "A field or request format was rejected.",
+    "checks": "Check the selected provider, supported file format, recipe title and ingredient list. Review archive and field size limits. Keep the original export.",
     "category": "Check the submitted information"
   },
   {
@@ -315,6 +315,24 @@
     "category": "Check the submitted information"
   },
   {
+    "code": "PP-400-9FBB27",
+    "status": 400,
+    "template": "Use a password of 12–128 characters.",
+    "message": "Use a password of 12–128 characters.",
+    "meaning": "A field or request format was rejected.",
+    "checks": "Review required fields, allowed lengths and supported file formats. Retry with corrected information.",
+    "category": "Check the submitted information"
+  },
+  {
+    "code": "PP-400-A54460",
+    "status": 400,
+    "template": "Choose a valid content page.",
+    "message": "Choose a valid content page.",
+    "meaning": "A field or request format was rejected.",
+    "checks": "Review required fields, allowed lengths and supported file formats. Retry with corrected information.",
+    "category": "Check the submitted information"
+  },
+  {
     "code": "PP-400-A6D591",
     "status": 400,
     "template": "Combined quantity is too large.",
@@ -348,6 +366,15 @@
     "message": "Choose a recipe provider with a public website.",
     "meaning": "A field or request format was rejected.",
     "checks": "Check the selected provider, supported file format, recipe title and ingredient list. Review archive and field size limits. Keep the original export.",
+    "category": "Check the submitted information"
+  },
+  {
+    "code": "PP-400-BB35EE",
+    "status": 400,
+    "template": "Choose a valid HTTP status.",
+    "message": "Choose a valid HTTP status.",
+    "meaning": "A field or request format was rejected.",
+    "checks": "Review required fields, allowed lengths and supported file formats. Retry with corrected information.",
     "category": "Check the submitted information"
   },
   {
@@ -405,12 +432,30 @@
     "category": "Check the submitted information"
   },
   {
+    "code": "PP-400-D803B8",
+    "status": 400,
+    "template": "Choose a metrics window of 1, 7 or 30 days.",
+    "message": "Choose a metrics window of 1, 7 or 30 days.",
+    "meaning": "A field or request format was rejected.",
+    "checks": "Review required fields, allowed lengths and supported file formats. Retry with corrected information.",
+    "category": "Check the submitted information"
+  },
+  {
     "code": "PP-400-DE49EB",
     "status": 400,
     "template": "Choose valid, non-conflicting administrator permissions.",
     "message": "Choose valid, non-conflicting administrator permissions.",
     "meaning": "A field or request format was rejected.",
     "checks": "Check the account role, fine-grained grants and disabled state. A full administrator can correct access. Retain one enabled full administrator.",
+    "category": "Check the submitted information"
+  },
+  {
+    "code": "PP-400-E19B8A",
+    "status": 400,
+    "template": "Guided recipes require complete cooking instructions.",
+    "message": "Guided recipes require complete cooking instructions.",
+    "meaning": "A field or request format was rejected.",
+    "checks": "Check the selected provider, supported file format, recipe title and ingredient list. Review archive and field size limits. Keep the original export.",
     "category": "Check the submitted information"
   },
   {
@@ -445,6 +490,15 @@
     "status": 400,
     "template": "Servings and maximum time must be whole numbers.",
     "message": "Servings and maximum time must be whole numbers.",
+    "meaning": "A field or request format was rejected.",
+    "checks": "Review required fields, allowed lengths and supported file formats. Retry with corrected information.",
+    "category": "Check the submitted information"
+  },
+  {
+    "code": "PP-400-FAA11D",
+    "status": 400,
+    "template": "Enter a valid recovery email address.",
+    "message": "Enter a valid recovery email address.",
     "meaning": "A field or request format was rejected.",
     "checks": "Review required fields, allowed lengths and supported file formats. Retry with corrected information.",
     "category": "Check the submitted information"
@@ -510,6 +564,24 @@
     "message": "This account does not have the required administrator permission.",
     "meaning": "The account lacks permission, or the request security checks failed.",
     "checks": "Check the account role, fine-grained grants and disabled state. A full administrator can correct access. Retain one enabled full administrator.",
+    "category": "Access was not accepted"
+  },
+  {
+    "code": "PP-403-32D905",
+    "status": 403,
+    "template": "A full administrator is required to send password reset emails.",
+    "message": "A full administrator is required to send password reset emails.",
+    "meaning": "The account lacks permission, or the request security checks failed.",
+    "checks": "Check the account role, fine-grained grants and disabled state. A full administrator can correct access. Retain one enabled full administrator.",
+    "category": "Access was not accepted"
+  },
+  {
+    "code": "PP-403-4FF28D",
+    "status": 403,
+    "template": "The current password was not recognized.",
+    "message": "The current password was not recognized.",
+    "meaning": "The account lacks permission, or the request security checks failed.",
+    "checks": "Check the assigned role and permissions. Refresh the page. Confirm the correct HTTPS domain and request origin.",
     "category": "Access was not accepted"
   },
   {
@@ -855,6 +927,15 @@
     "category": "The change conflicts with current data"
   },
   {
+    "code": "PP-409-518297",
+    "status": 409,
+    "template": "The main administrator cannot be disabled, demoted or have permissions denied.",
+    "message": "The main administrator cannot be disabled, demoted or have permissions denied.",
+    "meaning": "A duplicate, concurrent change, active job, or last-administrator protection prevented this change.",
+    "checks": "Check the account role, fine-grained grants and disabled state. A full administrator can correct access. Retain one enabled full administrator.",
+    "category": "The change conflicts with current data"
+  },
+  {
     "code": "PP-409-74CD5B",
     "status": 409,
     "template": "Wait for the three images to finish.",
@@ -882,6 +963,15 @@
     "category": "The change conflicts with current data"
   },
   {
+    "code": "PP-409-A3F1E9",
+    "status": 409,
+    "template": "The main administrator cannot be deleted.",
+    "message": "The main administrator cannot be deleted.",
+    "meaning": "A duplicate, concurrent change, active job, or last-administrator protection prevented this change.",
+    "checks": "Check the account role, fine-grained grants and disabled state. A full administrator can correct access. Retain one enabled full administrator.",
+    "category": "The change conflicts with current data"
+  },
+  {
     "code": "PP-409-B8839F",
     "status": 409,
     "template": "A Home inventory section already has that name.",
@@ -891,12 +981,30 @@
     "category": "The change conflicts with current data"
   },
   {
+    "code": "PP-409-D43E0B",
+    "status": 409,
+    "template": "Choose an active account with a verified recovery email. The main administrator manages their own recovery.",
+    "message": "Choose an active account with a verified recovery email. The main administrator manages their own recovery.",
+    "meaning": "A duplicate, concurrent change, active job, or last-administrator protection prevented this change.",
+    "checks": "Check the account role, fine-grained grants and disabled state. A full administrator can correct access. Retain one enabled full administrator.",
+    "category": "The change conflicts with current data"
+  },
+  {
     "code": "PP-409-D7D022",
     "status": 409,
     "template": "An image audit is already running.",
     "message": "An image audit is already running.",
     "meaning": "A duplicate, concurrent change, active job, or last-administrator protection prevented this change.",
     "checks": "Check the selected image, its ownership and file limits. For generation failures, run diagnostics and check verified models, memory and dependencies.",
+    "category": "The change conflicts with current data"
+  },
+  {
+    "code": "PP-409-D8B16B",
+    "status": 409,
+    "template": "This account name is reserved for the main administrator.",
+    "message": "This account name is reserved for the main administrator.",
+    "meaning": "A duplicate, concurrent change, active job, or last-administrator protection prevented this change.",
+    "checks": "Check the account role, fine-grained grants and disabled state. A full administrator can correct access. Retain one enabled full administrator.",
     "category": "The change conflicts with current data"
   },
   {
@@ -915,6 +1023,15 @@
     "message": "That username is already taken.",
     "meaning": "A duplicate, concurrent change, active job, or last-administrator protection prevented this change.",
     "checks": "Refresh current data. Resolve duplicates or wait for the active job. Keep at least one enabled administrator with full permissions.",
+    "category": "The change conflicts with current data"
+  },
+  {
+    "code": "PP-409-FC273C",
+    "status": 409,
+    "template": "Use the guided recipe editor to preserve ingredient links and step photos.",
+    "message": "Use the guided recipe editor to preserve ingredient links and step photos.",
+    "meaning": "A duplicate, concurrent change, active job, or last-administrator protection prevented this change.",
+    "checks": "Check the selected image, its ownership and file limits. For generation failures, run diagnostics and check verified models, memory and dependencies.",
     "category": "The change conflicts with current data"
   },
   {

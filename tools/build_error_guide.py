@@ -11,12 +11,13 @@ def template(node):
 
 def build():
  entries={}
- for path in [ROOT/'app/server.py',ROOT/'app/admin_ops.py']:
+ for path in sorted((ROOT/'app').glob('*.py')):
   for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
    if not isinstance(node,ast.Call) or len(node.args)<2:continue
-   if not ((isinstance(node.func,ast.Name) and node.func.id=='Problem') or (isinstance(node.func,ast.Attribute) and node.func.attr=='Problem')):continue
+   if not ((isinstance(node.func,ast.Name) and node.func.id in ('Problem','problem')) or (isinstance(node.func,ast.Attribute) and node.func.attr=='Problem')):continue
    status=node.args[0].value if isinstance(node.args[0],ast.Constant) else None;message=template(node.args[1])
    if status not in admin_ops.FAMILIES or not message:continue
+   if len(node.args)>2 and isinstance(node.args[2],ast.Constant) and node.args[2].value in admin_ops.SPECIAL:continue
    code='PP-'+str(status)+'-'+hashlib.sha256((str(status)+':'+message).encode()).hexdigest()[:6].upper()
    family=admin_ops.FAMILIES[status]
    checks=family[3];meaning=family[2]
@@ -48,7 +49,7 @@ def document(entries):
  for node in doc.styles.element.iter(qn('w:pBdr')):node.getparent().remove(node)
  for name in ['Title','Subtitle','Heading 1','Heading 2']:doc.styles[name].font.underline=False
  header=sec.header.paragraphs[0];header.text='PANTRIPORTAL   ADMINISTRATOR REFERENCE';header.style='Caption';header.runs[0].font.color.rgb=RGBColor(0,0,0)
- footer=sec.footer.paragraphs[0];footer.text='PantriPortal 0.9   |   October 19 2026   |   Page '
+ footer=sec.footer.paragraphs[0];footer.text='PantriPortal administrator guide   |   Page '
  field=OxmlElement('w:fldSimple');field.set(qn('w:instr'),'PAGE');footer._p.append(field)
  doc.add_heading('PantriPortal administrator error guide',0)
  doc.add_paragraph('Operations and troubleshooting reference',style='Subtitle')
@@ -58,7 +59,11 @@ def document(entries):
  doc.add_heading('Access and safe recovery',1)
  doc.add_paragraph('Existing administrators keep their abilities. Full administrators can assign platform roles and fine-grained Allow or Deny rules. Household membership is separate. User management cannot disable or demote the last enabled full administrator. Author identifies a recipe contributor; it does not grant admin access by itself.')
  doc.add_paragraph('Database and recovery shows table counts and disk information without exposing record contents or credential hashes. A full administrator can create a verified private recovery archive on the host. Restore requires private host access and a maintenance window. Browser inventories and unsaved drafts are not included in the server backup.')
+ doc.add_heading('Recover an account',1)
+ doc.add_paragraph('Ask users to verify a recovery email under My dashboard while they can still sign in. From the sign-in screen, Forgot password sends a link to the verified address. A full administrator can send the same link through Users and permissions for an active account. The user chooses the new password. Reset links expire in 30 minutes, can be used once and revoke existing sessions when redeemed. The main administrator manages their own recovery.')
+ doc.add_paragraph('For missing email, check the verified address, spam folder and private SMTP relay logs. For PP-RECOVERY-MAIL, verify the sender, TLS and private configuration. People without a verified address need a privately verified support or host recovery process.')
  doc.add_heading('What the activity log records',1)
+ doc.add_paragraph('Activity metrics groups recorded events by UTC day, route and error code. Choose a 1, 7 or 30 day window. Use an error code or HTTP status to narrow the log, then use a request reference to open the incident.')
  doc.add_paragraph('Logging begins when this release is installed. It cannot reconstruct earlier activity. Events include a timestamp, authenticated actor when known, operation, normalized route, record identifier when available, result status, error code, request reference and duration. Background image failures and signed-in browser script error types are recorded too. Failed sign-ins are labeled as attempts rather than authenticated actions. Unexpected failures include file names, function names and line numbers without variable values or raw exception messages. Passwords, tokens, form contents and URL queries are not logged. Administrator access to logs is permission controlled.')
  doc.add_paragraph('Audit records are append only through the application and signed as a sequence with a private host key. Verify audit integrity checks that sequence. This detects altered rows; it does not protect against an attacker who controls both the database and signing key. Preserve the key with private backups. There is no automatic log deletion in this release. Watch disk space and export filtered CSV batches of up to 5000 events. Private host administrators must plan retention and secure archives.')
  doc.add_heading('Recipe connections and Home inventory',1)
