@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.18.2'
+APP_VERSION='0.19.0'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -574,6 +574,8 @@ class Handler(BaseHTTPRequestHandler):
    if not u:return self.send(200,{'name':None})
    with db() as c:verified=c.execute('SELECT 1 FROM recovery_addresses WHERE user_id=?',(u['user_id'],)).fetchone() is not None
    return self.send(200,{'email_verified':verified,'name':u['name'],'role':u['role'],'permissions':sorted(ops.permissions(u)),'full_admin':ops.full_admin(u),'home_role':u['home_role'],'home_name':u['home_name'],'join_code':u['join_code'] if u['home_role']=='admin' else None,'csrf':u['csrf']})
+  if p=='/api/signup/recipe-services' and self.command=='GET':
+   return self.send(200,{'providers':[{'id':p['id'],'name':p['name']} for p in recipe_providers()]})
   if recovery.public(self,p,ip,globals()):return
   mobile_auth=p in ('/api/mobile/register','/api/mobile/login')
   if mobile_auth:p=p.replace('/api/mobile/','/api/')
@@ -674,17 +676,15 @@ class Handler(BaseHTTPRequestHandler):
    with db() as c:
     c.execute('DELETE FROM recipe_sources WHERE user_id=? AND provider=?',(u['user_id'],provider))
    return self.send(200,{'ok':True})
-  if p=='/api/settings' and self.command=='GET':
-   with db() as c:r=c.execute('SELECT body FROM user_settings WHERE user_id=?',(u['user_id'],)).fetchone()
-   return self.send(200,{'settings':json.loads(r['body']) if r else {'diet':'','allergens':'','servings':'','max_time':''}})
-  if p=='/api/settings' and self.command=='PUT':
-   d=self.body().get('settings',{});allowed={'diet':80,'allergens':500,'servings':3,'max_time':3};cleaned={}
-   for key,maximum in allowed.items():
-    value=d.get(key,'')
-    if not isinstance(value,str) or len(value)>maximum:raise Problem(400,'Check the length of your recipe preferences.')
-    if key in ('servings','max_time') and value and not value.isdigit():raise Problem(400,'Servings and maximum time must be whole numbers.')
-    cleaned[key]=value.strip()
-   with db() as c:c.execute('INSERT INTO user_settings VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET body=excluded.body,updated=excluded.updated',(u['user_id'],json.dumps(cleaned),time.time()))
+  if p=='/api/settings' and self.command in ('GET','PUT'):
+   with db() as c:
+    if self.command=='PUT':c.execute('BEGIN IMMEDIATE')
+    row=c.execute('SELECT body FROM user_settings WHERE user_id=?',(u['user_id'],)).fetchone()
+    previous=json.loads(row['body']) if row else {}
+    if self.command=='GET':
+     return self.send(200,{'settings':recovery.profile_settings({},globals(),previous)})
+    cleaned=recovery.profile_settings(self.body().get('settings'),globals(),previous)
+    c.execute('INSERT INTO user_settings VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET body=excluded.body,updated=excluded.updated',(u['user_id'],json.dumps(cleaned),time.time()))
    return self.send(200,{'settings':cleaned})
   if p=='/api/recipes' and self.command=='GET':
    with db() as c:

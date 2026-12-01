@@ -43,6 +43,22 @@ class VerifiedSignupTests(unittest.TestCase):
         result = self.call(self.browser, '/api/login', 'POST', dict(details, name=details['email']))
         self.assertTrue(result['name'].startswith('member-'))
 
+    def test_signup_saves_profile_and_recipe_import_preferences(self):
+        profile = {'display_name': 'Pantri Test User', 'diet': 'vegetarian', 'servings': '4', 'recipe_services': ['paprika', 'pepperplate']}
+        details = dict(self.data, profile=profile)
+        response, token = self.begin(self.browser, details)
+        self.assertTrue(response['pending'])
+        self.call(self.browser, '/api/account/signup', 'POST', {'token': token, 'password': details['password']})
+        user = self.call(self.browser, '/api/login', 'POST', details)
+        stored = self.call(self.browser, '/api/settings')['settings']
+        for key, value in profile.items():
+            self.assertEqual(stored[key], value)
+        updated = self.call(self.browser, '/api/settings', 'PUT', {'settings': {'max_time': '30'}}, user['csrf'])['settings']
+        self.assertEqual(updated['display_name'], profile['display_name'])
+        self.assertEqual(updated['recipe_services'], profile['recipe_services'])
+        providers = self.call(client(), '/api/signup/recipe-services')['providers']
+        self.assertTrue(any(p['id']=='paprika' for p in providers))
+
     def test_unconfigured_or_failed_mail_leaves_no_account_and_retry_works(self):
         with patch.object(server.recovery, 'configured', return_value=False):
             self.call(self.browser, '/api/register', 'POST', self.data, status=503)

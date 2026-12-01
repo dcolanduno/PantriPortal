@@ -93,3 +93,7 @@ Provision the private SMTP relay documented above before accepting new registrat
 ## Administrator account credentials (0.18.1)
 
 Initialization adds the private `password_alerts` queue. Password changes commit the notification record alongside the password update and session revocation. A background worker retries mail failures and records `PP-RECOVERY-MAIL` for investigation. Back up the queue with the database and verify delivery with an isolated test account.
+
+## Signup profiles and recipe onboarding (0.19.0)
+
+Initialization adds `pending_signup_profiles` without changing prior pending links or users. Signup saves the name and optional recipe preferences only when the recipient verifies the email link. The web onboarding flow opens the recipe-services dashboard after sign-in. Users select providers and import supported recipe exports or public links. No third-party credentials are collected or used.

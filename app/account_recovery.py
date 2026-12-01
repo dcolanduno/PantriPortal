@@ -1,6 +1,7 @@
 """Verified recovery addresses and single-use email links."""
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -32,6 +33,10 @@ def initialize(api):
         CREATE TABLE IF NOT EXISTS pending_signups(
             digest TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, salt TEXT NOT NULL,
             password TEXT NOT NULL, invite TEXT NOT NULL, setup TEXT NOT NULL, expires REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS pending_signup_profiles(
+            digest TEXT PRIMARY KEY REFERENCES pending_signups(digest) ON DELETE CASCADE,
+            settings TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS password_alerts(
             reference TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -196,6 +201,31 @@ def signup_options(c, name, invite, setup, problem):
     return home['id']
 
 
+def profile_settings(data, api, previous=None):
+    problem = api['Problem']
+    if not isinstance(data, dict):
+        raise problem(400, 'Check your account and recipe preferences.')
+    previous = previous or {}
+    cleaned = {}
+    fields = {'display_name': 100, 'diet': 80, 'allergens': 500, 'servings': 3, 'max_time': 3}
+    for key, maximum in fields.items():
+        value = data.get(key, previous.get(key, ''))
+        if not isinstance(value, str) or len(value) > maximum:
+            raise problem(400, 'Check the length of your account and recipe preferences.')
+        value = value.strip()
+        if key in ('servings', 'max_time') and value and not re.fullmatch(r'[0-9]{1,3}', value):
+            raise problem(400, 'Servings and maximum time must be whole numbers.')
+        cleaned[key] = value
+    allowed = {provider['id'] for provider in api['recipe_providers']()}
+    sources = data.get('recipe_services', previous.get('recipe_services', []))
+    if not isinstance(sources, list) or len(sources) > len(allowed) or any(
+        not isinstance(source, str) or source not in allowed for source in sources
+    ):
+        raise problem(400, 'Choose recipe services from the list.')
+    cleaned['recipe_services'] = list(dict.fromkeys(sources))
+    return cleaned
+
+
 def register(h, data, api):
     problem = api['Problem']
     name, email, password = data.get('name', ''), data.get('email'), data.get('password')
@@ -212,6 +242,7 @@ def register(h, data, api):
         raise problem(403, 'This administrator setup link is invalid or was already used.')
     name = name.lower() if name else 'member-' + secrets.token_hex(10)
     invite, setup = invite.strip().upper(), digest(setup) if setup else ''
+    profile = profile_settings(data.get('profile', {}), api)
     require_mail(problem)
     api['limit']('signup-email:' + digest(email.lower()), 5, 3600)
     token, salt, now = secrets.token_urlsafe(32), secrets.token_hex(16), time.time()
@@ -221,6 +252,7 @@ def register(h, data, api):
         c.execute('DELETE FROM pending_signups WHERE expires<=?', (now,))
         c.execute('INSERT INTO pending_signups VALUES(?,?,?,?,?,?,?,?)',
                   (digest(token), name, email, salt, api['pw'](password, salt), invite, setup, now + VERIFICATION_TTL))
+        c.execute('INSERT INTO pending_signup_profiles VALUES(?,?)', (digest(token), json.dumps(profile)))
     if not send(api, email, 'signup', token, h.request_id):
         require_mail(problem, failed=True)
     h.send(202, {'pending': True, 'message': 'Check your email for the verification link. Open it and enter the password you chose to finish creating your account.'})
@@ -253,6 +285,9 @@ def verify_signup(h, data, api):
                   (uid, row['name'], row['salt'], row['password'], role, time.time(), home,
                    'admin' if approved else 'member', int(approved)))
         c.execute('INSERT INTO recovery_addresses VALUES(?,?)', (uid, row['email']))
+        profile = c.execute('SELECT settings FROM pending_signup_profiles WHERE digest=?', (row['digest'],)).fetchone()
+        if profile:
+            c.execute('INSERT INTO user_settings VALUES(?,?,?)', (uid, profile['settings'], time.time()))
         c.execute('DELETE FROM pending_signups WHERE digest=?', (row['digest'],))
         if row['setup']:
             c.execute("UPDATE config SET value='' WHERE key='admin_setup'")

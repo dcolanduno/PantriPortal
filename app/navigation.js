@@ -7,7 +7,11 @@
  for(const page of ['inventory','recipes','locations','medicine'])organize.lastElementChild.append(nav.querySelector('[data-page="'+page+'"]'));
  account.classList.add('nav-account');
  for(const id of ['my-dashboard-nav','household-nav','admin-nav'])account.lastElementChild.append(document.getElementById(id));
- const signIn=document.createElement('button');signIn.type='button';signIn.id='nav-sign-in';signIn.textContent='Sign in / create household';signIn.onclick=()=>bridge.openAccount();account.lastElementChild.append(signIn);
+ const entry=document.createElement('div');
+ entry.className='nav-guest';
+ entry.innerHTML='<button type="button" id="nav-sign-in">Login</button><span aria-hidden="true">/</span><button type="button" id="nav-new-user">New User</button>';
+ entry.querySelector('#nav-sign-in').onclick=()=>bridge.openAccount();
+ entry.querySelector('#nav-new-user').onclick=()=>bridge.openSignup();
  const logout=document.createElement('button');
  logout.type='button';
  logout.id='nav-logout';
@@ -15,13 +19,14 @@
  logout.hidden=true;
  logout.onclick=()=>bridge.logout();
  account.lastElementChild.append(logout);
- nav.append(organize,document.getElementById('kitchen-nav'),account);
+ nav.append(organize,document.getElementById('kitchen-nav'),entry,account);
  function close(except){for(const menu of [organize,account])if(menu!==except)menu.open=false}
  function sync(){
   const u=bridge.current(),admin=document.getElementById('admin-nav');
   const allowed=!!u&&Array.isArray(u.permissions)&&u.permissions.length>0;
   if(admin.hidden===allowed)admin.hidden=!allowed;
-  if(signIn.hidden!==!!u)signIn.hidden=!!u;
+  if(entry.hidden!==!!u)entry.hidden=!!u;
+  if(account.hidden===!!u)account.hidden=!u;
   if(logout.hidden===!!u)logout.hidden=!u;
   for(const menu of [organize,account]){
    const selected=[...menu.querySelectorAll('button')].some(b=>!b.hidden&&b.classList.contains('active'));
