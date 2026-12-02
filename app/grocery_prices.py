@@ -67,11 +67,11 @@ def store_icon(brand):
  domain=next((domain for name,domain in BRANDS.items() if normalized==name or normalized.startswith((name+' ',name+'#',name+'-'))),None)
  return 'https://www.google.com/s2/favicons?'+urllib.parse.urlencode({'domain':domain,'sz':64}) if domain else ''
 
-def usda_stores(zip_code):
+def usda_stores(zip_code,radius=15):
  place=read('https://api.zippopotam.us/us/'+zip_code)['places'][0]
  lat,lon=float(place['latitude']),float(place['longitude'])
  if not (-90<=lat<=90 and -180<=lon<=180):raise ValueError('Unexpected location coordinates')
- radius=12;dy=radius/69;dx=dy/max(0.12,math.cos(math.radians(lat)))
+ dy=radius/69;dx=dy/max(0.12,math.cos(math.radians(lat)))
  filters={'f':'json','where':"Store_Type IN ('Super Store','Supermarket','Grocery Store','Large Grocery Store','Medium Grocery Store','Small Grocery Store')",
   'geometryType':'esriGeometryEnvelope','geometry':f'{lon-dx:.5f},{lat-dy:.5f},{lon+dx:.5f},{lat+dy:.5f}',
   'inSR':4326,'returnGeometry':'false','resultRecordCount':500,
@@ -91,33 +91,39 @@ def usda_stores(zip_code):
    'distance':distance,'location':f'{store_lat},{store_lon}','icon':store_icon(name)})
  return sorted(stores,key=lambda x:x['distance'])[:24]
 
-def kroger_stores(zip_code):
+def kroger_stores(zip_code,radius=15):
  result=[]
  try:
   center=read('https://api.zippopotam.us/us/'+zip_code)['places'][0]
   origin=(float(center['latitude']),float(center['longitude']))
  except (OSError,ValueError,KeyError,TypeError,IndexError):origin=None
- for row in kroger_data('/locations',{'filter.zipCode.near':zip_code,'filter.radiusInMiles':15,'filter.limit':12}):
+ for row in kroger_data('/locations',{'filter.zipCode.near':zip_code,'filter.radiusInMiles':radius,'filter.limit':12}):
   identifier=str(row.get('locationId',''))
   if not re.fullmatch(r'\d{4,12}',identifier):continue
   address=row.get('address',{});name=str(row.get('name') or 'Kroger-family store')[:120]
   geo=row.get('geolocation') or {}
   try:distance=miles(*origin,float(geo['latitude']),float(geo['longitude'])) if origin else None
   except (KeyError,ValueError,TypeError):distance=None
+  if distance is not None and distance>radius:continue
   result.append({'distance':distance,'id':'kroger:'+identifier,'name':name,'address':', '.join(str(address.get(k)) for k in ('addressLine1','city','state','zipCode') if address.get(k)),
    'phone':str(row.get('phone',''))[:40],'icon':store_icon(str(row.get('chain',''))) or store_icon('Kroger'),'live_prices':True})
  return result
 
 PROVIDER_ERRORS=(OSError,ValueError,KeyError,TypeError,IndexError)
 
-def nearby(zip_code):
+def nearby(zip_code,radius=15):
  stores=[];warnings=[]
- try:stores=cached(('usda',zip_code),3600,lambda:usda_stores(zip_code))
+ try:stores=cached(('usda',zip_code,radius),3600,lambda:usda_stores(zip_code,radius))
  except PROVIDER_ERRORS:warnings.append('The nearby map directory did not respond. Use the map search or add a store by name.')
  if kroger_enabled():
-  try:stores=cached(('kroger-locations',zip_code),1800,lambda:kroger_stores(zip_code))+stores
+  try:stores=cached(('kroger-locations',zip_code,radius),1800,lambda:kroger_stores(zip_code,radius))+stores
   except PROVIDER_ERRORS:warnings.append('Kroger locations are temporarily unavailable.')
- return {'stores':stores,'live_prices_configured':kroger_enabled(),'warnings':warnings}
+ # Keep the connected record when the directory also lists the same address.
+ def address_key(store):return re.sub(r'[^a-z0-9]','',store['address'].lower())
+ connected={address_key(store) for store in stores if store.get('live_prices') and store['address']}
+ stores=[store for store in stores if store.get('live_prices') or address_key(store) not in connected]
+ stores.sort(key=lambda store:store['distance'] if store['distance'] is not None else float('inf'))
+ return {'stores':stores,'live_prices_configured':kroger_enabled(),'warnings':warnings,'radius':radius}
 
 def exact_price(store_id,barcode):
  products=kroger_data('/products',{'filter.locationId':store_id,'filter.productId':barcode})
@@ -152,9 +158,9 @@ def quote(store_id,lines):
  return {'prices':prices,'provider_failed':failed}
 
 
-def ingredient_offers(zip_code, line):
+def ingredient_offers(zip_code, line, radius=15):
  from concurrent.futures import ThreadPoolExecutor
- directory=nearby(zip_code)
+ directory=nearby(zip_code,radius)
  product=line.get('purchase_product') or line['product']
  name=product.get('name','')
  barcode=str(product.get('barcode') or '')

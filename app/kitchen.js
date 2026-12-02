@@ -37,7 +37,7 @@ $('.main').insertAdjacentHTML('beforeend',`
  <p id="quick-recipe-error" role="alert"></p><div class="kitchen-toolbar"><button type="button" class="secondary" data-kitchen-close>Cancel</button><button class="primary">Save recipe</button></div>
 </form></dialog>
 <dialog id="grocery-item-offers" class="kitchen-dialog"><h2 id="grocery-offer-title">Compare prices</h2>
- <form id="grocery-offer-form"><label>US ZIP code<input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required></label><button class="primary">Find prices</button></form>
+ <form id="grocery-offer-form"><label>US ZIP code<input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required></label><label>Search radius (miles)<input name="radius" type="number" min="1" max="50" step="1" value="15" required></label><button class="primary">Find prices</button></form>
  <p id="grocery-offer-status" role="status"></p><div id="grocery-offer-results"></div>
  <button type="button" class="secondary" data-kitchen-close>Close comparison</button>
 </dialog>
@@ -45,7 +45,7 @@ $('.main').insertAdjacentHTML('beforeend',`
  <div class="kitchen-toolbar"><button type="button" class="primary" id="download-grocery-prices">Download CSV</button><button type="button" class="secondary" data-kitchen-close>Close price sheet</button></div>
 </dialog>
 <dialog id="grocery-store-dialog" class="kitchen-dialog"><h2>Compare grocery stores</h2>
- <form id="grocery-store-lookup"><label>US ZIP code<input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required></label>
+ <form id="grocery-store-lookup"><label>US ZIP code<input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required></label><label>Search radius (miles)<input name="radius" type="number" min="1" max="50" step="1" value="15" required></label>
  <div class="kitchen-toolbar"><button class="primary">Find nearby stores</button><a id="grocery-map-search" href="https://www.google.com/maps/search/grocery+stores" target="_blank" rel="noopener">Search on map</a></div></form>
  <p id="grocery-store-status" role="status"></p><div id="grocery-store-results"></div>
  <form id="grocery-store-manual"><div class="kitchen-fields"><label>Store name<input name="name" maxlength="120" required></label><label>Store address<input name="address" maxlength="200"></label></div><button class="secondary">Add a store</button></form>
@@ -194,10 +194,11 @@ function storeHeading(store){
 $('#grocery-store-lookup').onsubmit=async event=>{
  event.preventDefault();const button=event.submitter;button.disabled=true;
  const zip=event.target.elements.zip.value,status=$('#grocery-store-status');
+ shoppingZip=zip;shoppingRadius=Number(event.target.elements.radius.value);
  $('#grocery-map-search').href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent('grocery stores near '+zip);
  status.textContent='Looking up grocery stores…';
  try{
-  const result=await api('grocery-stores','POST',{zip});
+  const result=await api('grocery-stores','POST',{zip,radius:shoppingRadius});
   if(!storeDialog.open)return;
   storeChoices=result.stores;
   status.textContent=[...(result.warnings||[]),result.live_prices_configured?'Automatic prices are available for exact packaged matches at supported locations.':'Automatic store prices are unavailable. Enter prices you see at each store to compare totals.'].join(' ');
@@ -257,7 +258,7 @@ async function fetchStoreQuote(index,button){
  }catch(error){$('#grocery-store-status').textContent=error.message}
  finally{button.disabled=false}
 }
-let offerLine=null, offerOptions=[], shoppingZip='';
+let offerLine=null, offerOptions=[], shoppingZip='',shoppingRadius=15;
 function compareIngredient(id){
  offerLine=lines.find(line=>line.id===id);
  if(!offerLine)return;
@@ -267,17 +268,19 @@ function compareIngredient(id){
  $('#grocery-offer-status').textContent='';
  const form=$('#grocery-offer-form');
  form.elements.zip.value=shoppingZip||$('#grocery-store-lookup').elements.zip.value;
+ form.elements.radius.value=shoppingRadius;
  $('#grocery-item-offers').showModal();
  if(form.elements.zip.validity.valid)form.requestSubmit();
 }
 $('#grocery-offer-form').onsubmit=async event=>{
  event.preventDefault();
  const line=offerLine,button=event.submitter,status=$('#grocery-offer-status');
- shoppingZip=event.target.elements.zip.value;
+ shoppingZip=event.target.elements.zip.value;shoppingRadius=Number(event.target.elements.radius.value);
+ $('#grocery-store-lookup').elements.radius.value=shoppingRadius;
  button.disabled=true;status.textContent='Checking nearby stores…';
  $('#grocery-offer-results').replaceChildren();
  try{
-  const result=await api('lines/'+line.id+'/offers','POST',{zip:shoppingZip});
+  const result=await api('lines/'+line.id+'/offers','POST',{zip:shoppingZip,radius:shoppingRadius});
   if(offerLine!==line||!$('#grocery-item-offers').open)return;
   offerOptions=[];
   const rows=result.stores.flatMap(store=>store.offers.length?store.offers.map(offer=>{
@@ -287,7 +290,7 @@ $('#grocery-offer-form').onsubmit=async event=>{
   }):[`<tr><td>${storeHeading(store)}</td><td colspan="3">${{no_feed:'No connected price feed',unavailable:'Price lookup unavailable',no_match:'No priced products found'}[store.price_status]||'Price unavailable'}</td></tr>`]);
   for(const store of result.stores.filter(store=>!store.offers.length)){
    const index=offerOptions.push({store,offer:{product:line.product.name}})-1;
-   rows.push(`<tr><td>${esc(store.name)}</td><td>Enter a price you found</td><td><input type="number" min="0.01" max="100000" step="0.01" required placeholder="USD" aria-label="Package price at ${esc(store.name)}" id="offer-price-${index}"></td><td><input type="number" value="1" min="1" max="1000" step="1" required aria-label="Packages at ${esc(store.name)}" id="offer-packages-${index}"><button type="button" class="secondary" data-select-offer="${index}">Save entered price</button></td></tr>`);
+   rows.push(`<tr><td>${esc(store.name)}</td><td><a href="https://www.google.com/search?q=${encodeURIComponent([store.name,line.product.name,store.address||shoppingZip].join(' '))}" target="_blank" rel="noopener">Look up this item ↗</a><br>Enter a price you found</td><td><input type="number" min="0.01" max="100000" step="0.01" required placeholder="USD" aria-label="Package price at ${esc(store.name)}" id="offer-price-${index}"></td><td><input type="number" value="1" min="1" max="1000" step="1" required aria-label="Packages at ${esc(store.name)}" id="offer-packages-${index}"><button type="button" class="secondary" data-select-offer="${index}">Save entered price</button></td></tr>`);
   }
   status.textContent=[...result.warnings,`Shopping list needs ${moneylessAmount(result.quantity)} ${result.unit||''}. Prices are per package. Check the product and package count before choosing.`].join(' ');
   $('#grocery-offer-results').innerHTML=rows.length?`<div class="ops-table-wrap"><table><thead><tr><th>Store</th><th>Product and size</th><th>Package price</th><th>Packages</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`:'<p>No nearby stores found.</p>';
@@ -388,6 +391,6 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.dataset.removeGrocery){await api('lines/'+b.dataset.removeGrocery,'DELETE',{});return await openShopping()}
  if(b.id==='confirm-checkout')return checkout();
 }catch(error){if(document.querySelector('#recipe-builder.active'))$('#builder-error').textContent=error.message;else status(error.message)}finally{if(b.id==='save-grocery-needs')b.disabled=false}});
-function accountChanged(){const current=bridge.current()?.name||null;if(current!==owner){owner=current;epoch++;draft=null;plans=[];lists=[];lines=[];activeList='';preview=null;comparisonSessions.clear();shoppingZip='';offerLine=null;offerOptions=[];comparisonStores=new Map();$('#kitchen-content').innerHTML='';$('#builder-body').innerHTML='';$('#ingredient-results').innerHTML='';for(const id of ['ingredient-picker','purchase-review','checkout-confirm','plan-recipe-dialog','grocery-edit-dialog','recipe-list-dialog','quick-recipe-editor','grocery-store-dialog','grocery-item-offers','grocery-price-plan'])if($('#'+id).open)$('#'+id).close();if(document.querySelector('#recipe-builder.active,#kitchen-planner.active'))goto('dashboard')}$('#kitchen-nav').hidden=!current}
+function accountChanged(){const current=bridge.current()?.name||null;if(current!==owner){owner=current;epoch++;draft=null;plans=[];lists=[];lines=[];activeList='';preview=null;comparisonSessions.clear();shoppingZip='';shoppingRadius=15;$('#grocery-store-lookup').reset();offerLine=null;offerOptions=[];comparisonStores=new Map();$('#kitchen-content').innerHTML='';$('#builder-body').innerHTML='';$('#ingredient-results').innerHTML='';for(const id of ['ingredient-picker','purchase-review','checkout-confirm','plan-recipe-dialog','grocery-edit-dialog','recipe-list-dialog','quick-recipe-editor','grocery-store-dialog','grocery-item-offers','grocery-price-plan'])if($('#'+id).open)$('#'+id).close();if(document.querySelector('#recipe-builder.active,#kitchen-planner.active'))goto('dashboard')}$('#kitchen-nav').hidden=!current}
 window.addEventListener('pantry-account-updated',accountChanged);accountChanged();render();
 })();

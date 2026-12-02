@@ -229,6 +229,11 @@ def owned_list(c,u,lid):
  return row
 def line_data(row):return dict(json.loads(row['body']),id=row['id'],revision=revision(row['body']))
 
+def shopping_radius(data):
+ radius=data.get('radius',15)
+ if type(radius) is not int or not 1<=radius<=50:fail('Choose a radius from 1 to 50 miles.')
+ return radius
+
 def handle(h,u,path,q):
  if not path.startswith('/api/kitchen/'):return False
  tail=path.removeprefix('/api/kitchen/');method=h.command
@@ -269,10 +274,10 @@ def handle(h,u,path,q):
   with _api.db() as c:result=requirements(u,h.body().get('plan_ids'),c)
   h.send(200,result);return True
  if tail=='grocery-stores' and method=='POST':
-  zip_code=h.body().get('zip','')
+  data=h.body();zip_code=data.get('zip','')
   if not isinstance(zip_code,str) or not re.fullmatch(r'[0-9]{5}',zip_code):fail('Enter a five-digit US ZIP code.')
   _api.limit('grocery-stores:'+u['user_id'],10,300)
-  h.send(200,grocery_prices.nearby(zip_code));return True
+  h.send(200,grocery_prices.nearby(zip_code,shopping_radius(data)));return True
  m_offer=re.fullmatch(r'lines/([a-f0-9]{24})/(offers|price-choice)',tail)
  if m_offer and method=='POST':
   identifier,action=m_offer.groups();data=h.body()
@@ -299,7 +304,7 @@ def handle(h,u,path,q):
   zip_code=data.get('zip','')
   if not isinstance(zip_code,str) or not re.fullmatch(r'[0-9]{5}',zip_code):fail('Enter a five-digit US ZIP code.')
   _api.limit('grocery-offers:'+u['user_id'],24,300)
-  h.send(200,grocery_prices.ingredient_offers(zip_code,line));return True
+  h.send(200,grocery_prices.ingredient_offers(zip_code,line,shopping_radius(data)));return True
  if tail=='grocery-quote' and method=='POST':
   d=h.body();lid=d.get('list_id','');store=d.get('store_id','')
   if not isinstance(lid,str) or not re.fullmatch(r'[a-f0-9]{24}',lid):fail('Choose a shopping list.')

@@ -97,7 +97,10 @@ class KitchenTests(unittest.TestCase):
   self.api('grocery-stores','POST',{'zip':'no'},400)
   with patch('grocery_prices.nearby',return_value={'stores':[]}) as nearby:
    self.api('grocery-stores','POST',{'zip':'45202'})
-   nearby.assert_called_once_with('45202')
+   nearby.assert_called_once_with('45202',15)
+   self.api('grocery-stores','POST',{'zip':'45202','radius':5})
+   nearby.assert_called_with('45202',5)
+   self.api('grocery-stores','POST',{'zip':'45202','radius':51},400)
  def test_ingredient_offers_and_price_choice(self):
   recipe=self.recipe()['recipe']
   lid=self.api('recipe-list','POST',{'entry_id':secrets.token_hex(12),'recipe_id':recipe['id'],'list_name':'Prices'})['list_id']
