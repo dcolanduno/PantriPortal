@@ -273,6 +273,33 @@ def handle(h,u,path,q):
   if not isinstance(zip_code,str) or not re.fullmatch(r'[0-9]{5}',zip_code):fail('Enter a five-digit US ZIP code.')
   _api.limit('grocery-stores:'+u['user_id'],10,300)
   h.send(200,grocery_prices.nearby(zip_code));return True
+ m_offer=re.fullmatch(r'lines/([a-f0-9]{24})/(offers|price-choice)',tail)
+ if m_offer and method=='POST':
+  identifier,action=m_offer.groups();data=h.body()
+  with _api.db() as c:
+   if action=='price-choice':c.execute('BEGIN IMMEDIATE')
+   row=c.execute('SELECT l.* FROM grocery_lines l JOIN grocery_lists g ON g.id=l.list_id WHERE l.id=? AND g.user_id=?',(identifier,u['user_id'])).fetchone()
+   if not row:fail('Shopping item not found.',404)
+   line=line_data(row)
+   if line['state']=='purchased':fail('This purchase is complete.',409)
+   if action=='price-choice':
+    if data.get('revision')!=line['revision']:fail('This shopping item changed. Reload it.',409)
+    choice=data.get('choice')
+    if choice is None:line.pop('price_choice',None)
+    else:
+     if not isinstance(choice,dict):fail('Choose a store and product.')
+     cents=choice.get('cents');packages=choice.get('packages')
+     if type(cents) is not int or not 0<cents<=10_000_000 or type(packages) is not int or not 1<=packages<=1000:fail('Enter a valid package count and price.')
+     line['price_choice']={field:text(choice.get(field,''),field,limit,required)
+      for field,limit,required in [('store',120,True),('address',200,False),('product',160,True),('size',80,False),('barcode',14,False)]}
+     line['price_choice'].update(cents=cents,packages=packages,selected_at=int(time.time()))
+    line.pop('id');line.pop('revision')
+    c.execute('UPDATE grocery_lines SET body=?,updated=? WHERE id=?',(json.dumps(line),time.time(),identifier))
+    h.send(200,{'ok':True});return True
+  zip_code=data.get('zip','')
+  if not isinstance(zip_code,str) or not re.fullmatch(r'[0-9]{5}',zip_code):fail('Enter a five-digit US ZIP code.')
+  _api.limit('grocery-offers:'+u['user_id'],24,300)
+  h.send(200,grocery_prices.ingredient_offers(zip_code,line));return True
  if tail=='grocery-quote' and method=='POST':
   d=h.body();lid=d.get('list_id','');store=d.get('store_id','')
   if not isinstance(lid,str) or not re.fullmatch(r'[a-f0-9]{24}',lid):fail('Choose a shopping list.')
@@ -381,6 +408,7 @@ def handle(h,u,path,q):
    if state=='basket':
     line['purchase_qty']=number(d.get('purchase_qty'),'purchased amount');line['purchase_unit']=unit(d.get('purchase_unit'))
     line['purchase_weight']=text(d.get('purchase_weight',''),'package size',80,False);line['location']=text(d.get('location','Pantry'),'storage location',80)
+   if any(k in d for k in ('quantity','unit','purchase_ref','purchase_qty','purchase_unit')):line.pop('price_choice',None)
    line.update(state=state,notes=text(d.get('notes',line.get('notes','')),'shopping note',500,False))
    c.execute('UPDATE grocery_lines SET body=?,updated=? WHERE id=?',(json.dumps(line),time.time(),row['id']))
   h.send(200,{'ok':True});return True

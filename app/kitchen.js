@@ -36,6 +36,14 @@ $('.main').insertAdjacentHTML('beforeend',`
  <label>Directions, one step per line<textarea name="instructions" rows="6" required></textarea></label>
  <p id="quick-recipe-error" role="alert"></p><div class="kitchen-toolbar"><button type="button" class="secondary" data-kitchen-close>Cancel</button><button class="primary">Save recipe</button></div>
 </form></dialog>
+<dialog id="grocery-item-offers" class="kitchen-dialog"><h2 id="grocery-offer-title">Compare prices</h2>
+ <form id="grocery-offer-form"><label>US ZIP code<input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required></label><button class="primary">Find prices</button></form>
+ <p id="grocery-offer-status" role="status"></p><div id="grocery-offer-results"></div>
+ <button type="button" class="secondary" data-kitchen-close>Close comparison</button>
+</dialog>
+<dialog id="grocery-price-plan" class="kitchen-dialog"><h2>Shopping price sheet</h2><div id="grocery-sheet-table"></div>
+ <div class="kitchen-toolbar"><button type="button" class="primary" id="download-grocery-prices">Download CSV</button><button type="button" class="secondary" data-kitchen-close>Close price sheet</button></div>
+</dialog>
 <dialog id="grocery-store-dialog" class="kitchen-dialog"><h2>Compare grocery stores</h2>
  <form id="grocery-store-lookup"><label>US ZIP code<input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required></label>
  <div class="kitchen-toolbar"><button class="primary">Find nearby stores</button><a id="grocery-map-search" href="https://www.google.com/maps/search/grocery+stores" target="_blank" rel="noopener">Search on map</a></div></form>
@@ -95,7 +103,7 @@ function drawRecipeChoices(){
 }
 function drawPlans(){const from=$('#plan-from').value,through=$('#plan-through').value;$('#planned-meal-list').innerHTML=plans.filter(p=>(!from||p.date>=from)&&(!through||p.date<=through)).map(p=>`<article class="planned-meal"><label class="checkbox-row"><input type="checkbox" name="selected-plan" value="${esc(p.id)}" checked><strong>${esc(p.date)} · ${esc(p.slot)}</strong></label><p>${esc(p.recipe.name)} · ${esc(p.servings)} servings</p><button class="secondary" data-remove-plan="${esc(p.id)}">Remove from plan</button></article>`).join('')||'<p>No meals in this date range. Plan a recipe to get started.</p>';preview=null;$('#shopping-needs-preview').innerHTML=''}
 async function reviewNeeds(){try{const ids=Array.from(document.querySelectorAll('[name="selected-plan"]:checked')).map(e=>e.value);preview=await api('requirements','POST',{plan_ids:ids});preview.ids=ids;$('#shopping-needs-preview').innerHTML=`<h3>Review what you need</h3><p>${esc(preview.note)}</p><div class="kitchen-needs">${preview.ingredients.map(i=>`<article class="ingredient-row"><strong>${esc(i.product.name)}</strong><p>${i.required===null?'Recipe has no usable amount':`Need ${moneylessAmount(i.required)} ${esc(i.unit)} · Matched stock ${moneylessAmount(i.available)} ${esc(i.unit)} · Still needed ${moneylessAmount(i.needed)} ${esc(i.unit)}`}</p>${i.review?`<p class="kitchen-warning">Review amount or package size${i.stock_note?': '+esc(i.stock_note):''}. This is not a confirmed shortage.</p>`:''}<small>${i.recipes.map(esc).join(', ')}</small></article>`).join('')}</div><label>Shopping list<select id="needs-list"><option value="">Create a new list</option>${lists.map(l=>`<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</select></label><label>New list name<input id="needs-list-name" value="Meals for ${today()}" maxlength="100"></label><button class="primary" id="save-grocery-needs">Add shortages and review items to shopping list</button><p>Repeatedly adding the same planned meals to the same list does not duplicate them.</p>`}catch(e){status(e.message)}}
-async function openShopping(id=activeList){if(!signed())return;show('kitchen-planner');status('Loading shopping lists…');try{lists=(await api('lists')).lists;activeList=lists.some(l=>l.id===id)?id:lists[0]?.id||'';let data=activeList?await api('lists/'+activeList):null;lines=data?.lines||[];$('#kitchen-content').innerHTML=`<h3>Shopping lists</h3><p>Needed → In basket → Purchased. Scans and basket selections do not change your home inventory.</p><form id="new-shopping-list" class="kitchen-toolbar"><label>New list name<input name="name" required maxlength="100" placeholder="e.g. Saturday groceries"></label><button class="secondary">Create list</button></form>${lists.length?`<label>Your lists<select id="shopping-list-choice">${lists.map(l=>`<option value="${esc(l.id)}" ${l.id===activeList?'selected':''}>${esc(l.name)}</option>`).join('')}</select></label><div class="kitchen-toolbar"><button class="secondary" id="add-grocery-ingredient">Add grocery item</button><button class="primary" id="scan-store-product">Scan / find an item in store</button><button class="secondary" id="compare-grocery-stores" ${lines.some(line=>line.state!=='purchased')?'':'disabled'}>Compare nearby stores</button></div>${data.recipes?.length?`<h4>Recipes on this list</h4><ul>${data.recipes.map(recipe=>`<li>${esc(recipe.name)} · ${esc(recipe.servings)} servings</li>`).join('')}</ul>`:''}<div id="shopping-lines">${lines.map(lineCard).join('')||'<p>This list is empty. Add grocery items or build it from your planned meals.</p>'}</div><button class="primary checkout-button" id="confirm-checkout" ${lines.some(l=>l.state==='basket')?'':'disabled'}>Review checkout and add purchases to inventory</button>`:'<p>Create a shopping list, or start with the meals you want to cook.</p>'}<p class="fine-print">Mobile use requires a connection to load or save. If a purchase response is interrupted, retrying it will not add the same shopping line twice.</p>`;status('')}catch(e){status(e.message)}}
+async function openShopping(id=activeList){if(!signed())return;show('kitchen-planner');status('Loading shopping lists…');try{lists=(await api('lists')).lists;activeList=lists.some(l=>l.id===id)?id:lists[0]?.id||'';let data=activeList?await api('lists/'+activeList):null;lines=data?.lines||[];$('#kitchen-content').innerHTML=`<h3>Shopping lists</h3><p>Needed → In basket → Purchased. Scans and basket selections do not change your home inventory.</p><form id="new-shopping-list" class="kitchen-toolbar"><label>New list name<input name="name" required maxlength="100" placeholder="e.g. Saturday groceries"></label><button class="secondary">Create list</button></form>${lists.length?`<label>Your lists<select id="shopping-list-choice">${lists.map(l=>`<option value="${esc(l.id)}" ${l.id===activeList?'selected':''}>${esc(l.name)}</option>`).join('')}</select></label><div class="kitchen-toolbar"><button class="secondary" id="add-grocery-ingredient">Add grocery item</button><button class="primary" id="scan-store-product">Scan / find an item in store</button><button class="secondary" id="compare-grocery-stores" ${lines.some(line=>line.state!=='purchased')?'':'disabled'}>Compare nearby stores</button><button class="secondary" id="open-grocery-price-sheet">Shopping price sheet</button></div>${data.recipes?.length?`<h4>Recipes on this list</h4><ul>${data.recipes.map(recipe=>`<li>${esc(recipe.name)} · ${esc(recipe.servings)} servings</li>`).join('')}</ul>`:''}<div id="shopping-lines">${lines.map(lineCard).join('')||'<p>This list is empty. Add grocery items or build it from your planned meals.</p>'}</div><button class="primary checkout-button" id="confirm-checkout" ${lines.some(l=>l.state==='basket')?'':'disabled'}>Review checkout and add purchases to inventory</button>`:'<p>Create a shopping list, or start with the meals you want to cook.</p>'}<p class="fine-print">Mobile use requires a connection to load or save. If a purchase response is interrupted, retrying it will not add the same shopping line twice.</p>`;status('')}catch(e){status(e.message)}}
 let listRecipe=null, listEntry='', quickRecipe=null;
 const listForm=$('#recipe-list-form');
 function entryId(){
@@ -249,7 +257,83 @@ async function fetchStoreQuote(index,button){
  }catch(error){$('#grocery-store-status').textContent=error.message}
  finally{button.disabled=false}
 }
-function lineCard(l){const p=l.purchase_product||l.product;return `<article class="grocery-line ${l.state}" data-grocery-id="${esc(l.id)}"><div class="ingredient-reference">${photo(p)}<div><strong>${esc(p.name)}</strong><small>${esc(p.brand||'')}${p.barcode?' · '+esc(p.barcode):''}</small></div></div><p>${l.state==='purchased'?'✓ Purchased and added to inventory':l.state==='basket'?`In basket · ${moneylessAmount(l.purchase_qty)} ${esc(l.purchase_unit)} ${esc(l.purchase_weight||'')}`:`Needed · ${moneylessAmount(l.quantity)} ${esc(l.unit)}`}</p>${l.review&&l.state!=='purchased'?'<p class="kitchen-warning">Check recipe amount and package size before buying.</p>':''}${l.notes?`<p>${esc(l.notes)}</p>`:''}${l.state==='purchased'?'':`<div class="kitchen-toolbar">${l.state==='basket'?`<label class="checkbox-row"><input type="checkbox" name="checkout-line" value="${esc(l.id)}" checked> Include at checkout</label><button class="secondary" data-return-needed="${esc(l.id)}">Back to needed</button>`:''}${l.state==='needed'?`<button class="secondary" data-edit-needed="${esc(l.id)}">Edit needed amount</button>`:''}<button class="primary" data-basket-review="${esc(l.id)}">${l.state==='basket'?'Edit basket item':'Put in basket'}</button><button class="secondary" data-scan-for-line="${esc(l.id)}">Scan actual product</button><button class="secondary" data-remove-grocery="${esc(l.id)}">Remove</button></div>`}</article>`}
+let offerLine=null, offerOptions=[], shoppingZip='';
+function compareIngredient(id){
+ offerLine=lines.find(line=>line.id===id);
+ if(!offerLine)return;
+ offerOptions=[];
+ $('#grocery-offer-title').textContent='Compare prices for '+offerLine.product.name;
+ $('#grocery-offer-results').replaceChildren();
+ $('#grocery-offer-status').textContent='';
+ const form=$('#grocery-offer-form');
+ form.elements.zip.value=shoppingZip||$('#grocery-store-lookup').elements.zip.value;
+ $('#grocery-item-offers').showModal();
+ if(form.elements.zip.validity.valid)form.requestSubmit();
+}
+$('#grocery-offer-form').onsubmit=async event=>{
+ event.preventDefault();
+ const line=offerLine,button=event.submitter,status=$('#grocery-offer-status');
+ shoppingZip=event.target.elements.zip.value;
+ button.disabled=true;status.textContent='Checking nearby stores…';
+ $('#grocery-offer-results').replaceChildren();
+ try{
+  const result=await api('lines/'+line.id+'/offers','POST',{zip:shoppingZip});
+  if(offerLine!==line||!$('#grocery-item-offers').open)return;
+  offerOptions=[];
+  const rows=result.stores.flatMap(store=>store.offers.length?store.offers.map(offer=>{
+   const index=offerOptions.push({store,offer})-1;
+   const count=offer.exact&&result.unit==='each'&&Number.isInteger(Number(result.quantity))?Number(result.quantity):1;
+   return `<tr><td>${storeHeading(store)}</td><td>${esc(offer.product)}<small>${esc(offer.size)} · ${offer.exact?'Exact barcode':'Suggested match'}</small></td><td>${usd(offer.cents)}</td><td><input type="number" value="${Math.min(1000,count)}" min="1" max="1000" step="1" aria-label="Packages for ${esc(offer.product)}" id="offer-packages-${index}"><button type="button" class="secondary" data-select-offer="${index}">Choose</button></td></tr>`;
+  }):[`<tr><td>${storeHeading(store)}</td><td colspan="3">${{no_feed:'No connected price feed',unavailable:'Price lookup unavailable',no_match:'No priced products found'}[store.price_status]||'Price unavailable'}</td></tr>`]);
+  for(const store of result.stores.filter(store=>!store.offers.length)){
+   const index=offerOptions.push({store,offer:{product:line.product.name}})-1;
+   rows.push(`<tr><td>${esc(store.name)}</td><td>Enter a price you found</td><td><input type="number" min="0.01" max="100000" step="0.01" required placeholder="USD" aria-label="Package price at ${esc(store.name)}" id="offer-price-${index}"></td><td><input type="number" value="1" min="1" max="1000" step="1" required aria-label="Packages at ${esc(store.name)}" id="offer-packages-${index}"><button type="button" class="secondary" data-select-offer="${index}">Save entered price</button></td></tr>`);
+  }
+  status.textContent=[...result.warnings,`Shopping list needs ${moneylessAmount(result.quantity)} ${result.unit||''}. Prices are per package. Check the product and package count before choosing.`].join(' ');
+  $('#grocery-offer-results').innerHTML=rows.length?`<div class="ops-table-wrap"><table><thead><tr><th>Store</th><th>Product and size</th><th>Package price</th><th>Packages</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`:'<p>No nearby stores found.</p>';
+ }catch(error){status.textContent=error.message}
+ finally{button.disabled=false}
+};
+async function chooseIngredientOffer(index,button){
+ const {store,offer}=offerOptions[index];
+ const input=$('#offer-packages-'+index), manual=$('#offer-price-'+index);
+ if(!input.value||!input.reportValidity()||manual&&!manual.reportValidity())return;
+ button.disabled=true;
+ try{
+  await api('lines/'+offerLine.id+'/price-choice','POST',{revision:offerLine.revision,
+   choice:{...offer,cents:manual?Math.round(manual.valueAsNumber*100):offer.cents,store:store.name,address:store.address,packages:Number(input.value)}});
+  $('#grocery-item-offers').close();await openShopping(activeList);
+ }catch(error){$('#grocery-offer-status').textContent=error.message}
+ finally{button.disabled=false}
+}
+const sheetHeaders=['Ingredient','Needed','Store','Address','Product','Package size','Barcode','Packages','Unit price (USD)','Total (USD)'];
+function grocerySheetRows(){
+ return lines.filter(line=>line.state!=='purchased').map(line=>{
+  const p=line.price_choice;
+  const quantity=line.state==='basket'?line.purchase_qty:line.quantity;
+  const unit=line.state==='basket'?line.purchase_unit:line.unit;
+  return [line.product.name,`${moneylessAmount(quantity)} ${unit}`,p?.store||'Unselected',p?.address,p?.product,p?.size,p?.barcode,p?.packages,
+   p?(p.cents/100).toFixed(2):'',p?(p.cents*p.packages/100).toFixed(2):''];
+ }).sort((a,b)=>a[2].localeCompare(b[2])||a[0].localeCompare(b[0]));
+}
+function openPriceSheet(){
+ const rows=grocerySheetRows(),priced=rows.filter(row=>row[9]);
+ const subtotal=priced.reduce((sum,row)=>sum+Math.round(Number(row[9])*100),0);
+ $('#grocery-sheet-table').innerHTML=`<p>${priced.length} of ${rows.length} items priced · ${usd(subtotal)} ${priced.length===rows.length?'total':'subtotal'}</p><div class="ops-table-wrap"><table><thead><tr>${sheetHeaders.map(label=>`<th>${esc(label)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${esc(cell??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+ $('#grocery-price-plan').showModal();
+}
+function downloadPriceSheet(){
+ const csv=[sheetHeaders,...grocerySheetRows()].map(row=>row.map((cell,index)=>{
+  const value=String(cell??'');
+  const safe=/^\s*[=+@-]|^[\t\r\n]/.test(value)||index===6&&/^0/.test(value)?"'"+value:value;
+  return '"'+safe.replaceAll('"','""')+'"';
+ }).join(',')).join('\r\n');
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
+ link.download='PantriPortal-shopping-prices.csv';link.click();
+ setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+}
+function lineCard(l){const p=l.purchase_product||l.product;return `<article class="grocery-line ${l.state}" data-grocery-id="${esc(l.id)}"><div class="ingredient-reference">${photo(p)}<div><strong>${esc(p.name)}</strong><small>${esc(p.brand||'')}${p.barcode?' · '+esc(p.barcode):''}</small></div></div><p>${l.state==='purchased'?'✓ Purchased and added to inventory':l.state==='basket'?`In basket · ${moneylessAmount(l.purchase_qty)} ${esc(l.purchase_unit)} ${esc(l.purchase_weight||'')}`:`Needed · ${moneylessAmount(l.quantity)} ${esc(l.unit)}`}</p>${l.review&&l.state!=='purchased'?'<p class="kitchen-warning">Check recipe amount and package size before buying.</p>':''}${l.notes?`<p>${esc(l.notes)}</p>`:''}${l.price_choice?`<p>${esc(l.price_choice.store)} · ${esc(l.price_choice.product)} · ${usd(l.price_choice.cents*l.price_choice.packages)}</p>`:''}${l.state==='purchased'?'':`<div class="kitchen-toolbar">${l.state==='basket'?`<label class="checkbox-row"><input type="checkbox" name="checkout-line" value="${esc(l.id)}" checked> Include at checkout</label><button class="secondary" data-return-needed="${esc(l.id)}">Back to needed</button>`:''}${l.state==='needed'?`<button class="secondary" data-edit-needed="${esc(l.id)}">Edit needed amount</button>`:''}<button class="secondary" data-compare-ingredient="${esc(l.id)}">Compare prices</button><button class="primary" data-basket-review="${esc(l.id)}">${l.state==='basket'?'Edit basket item':'Put in basket'}</button><button class="secondary" data-scan-for-line="${esc(l.id)}">Scan actual product</button><button class="secondary" data-remove-grocery="${esc(l.id)}">Remove</button></div>`}</article>`}
 let basketTarget=null,basketProduct=null,basketIsNew=false;
 function reviewBasket(line,p=null,isNew=false){basketTarget=line;basketProduct=p;basketIsNew=isNew;const product=p||line.purchase_product||line.product;$('#purchase-product').innerHTML=`<div class="ingredient-reference">${photo(product)}<div><strong>${esc(product.name)}</strong><small>${esc(product.brand||'')} ${esc(product.weight||'')}</small></div></div>${line.quantity?`<p>On your list: ${moneylessAmount(line.quantity)} ${esc(line.unit)} ${esc(line.product.name)}</p>`:''}`;const f=$('#purchase-review-form');f.elements.purchase_qty.value=line.purchase_qty||1;f.elements.purchase_unit.value=line.purchase_unit||'each';f.elements.purchase_weight.value=line.purchase_weight||product.weight||'';f.elements.location.value=line.location||'Pantry';f.elements.notes.value=line.notes||'';$('#purchase-error').textContent='';$('#purchase-review').showModal()}
 $('#purchase-review-close').onclick=()=>$('#purchase-review').close();
@@ -272,6 +356,10 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.dataset.recipeToList)return await addRecipeDialog(b.dataset.recipeToList);
  if(b.dataset.editQuick)return editQuickRecipe(b.dataset.editQuick);
  if(b.hasAttribute('data-kitchen-close'))return b.closest('dialog').close();
+ if(b.dataset.compareIngredient)return compareIngredient(b.dataset.compareIngredient);
+ if(b.hasAttribute('data-select-offer'))return await chooseIngredientOffer(Number(b.dataset.selectOffer),b);
+ if(b.id==='open-grocery-price-sheet')return openPriceSheet();
+ if(b.id==='download-grocery-prices')return downloadPriceSheet();
  if(b.id==='compare-grocery-stores')return openStoreComparison();
  if(b.hasAttribute('data-compare-store'))return addStore(storeChoices[Number(b.dataset.compareStore)]);
  if(b.hasAttribute('data-grocery-unselect')){comparisonStores.delete([...comparisonStores.keys()][Number(b.dataset.groceryUnselect)]);return drawStoreComparison()}
@@ -300,6 +388,6 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.dataset.removeGrocery){await api('lines/'+b.dataset.removeGrocery,'DELETE',{});return await openShopping()}
  if(b.id==='confirm-checkout')return checkout();
 }catch(error){if(document.querySelector('#recipe-builder.active'))$('#builder-error').textContent=error.message;else status(error.message)}finally{if(b.id==='save-grocery-needs')b.disabled=false}});
-function accountChanged(){const current=bridge.current()?.name||null;if(current!==owner){owner=current;epoch++;draft=null;plans=[];lists=[];lines=[];activeList='';preview=null;comparisonSessions.clear();comparisonStores=new Map();$('#kitchen-content').innerHTML='';$('#builder-body').innerHTML='';$('#ingredient-results').innerHTML='';for(const id of ['ingredient-picker','purchase-review','checkout-confirm','plan-recipe-dialog','grocery-edit-dialog','recipe-list-dialog','quick-recipe-editor','grocery-store-dialog'])if($('#'+id).open)$('#'+id).close();if(document.querySelector('#recipe-builder.active,#kitchen-planner.active'))goto('dashboard')}$('#kitchen-nav').hidden=!current}
+function accountChanged(){const current=bridge.current()?.name||null;if(current!==owner){owner=current;epoch++;draft=null;plans=[];lists=[];lines=[];activeList='';preview=null;comparisonSessions.clear();shoppingZip='';offerLine=null;offerOptions=[];comparisonStores=new Map();$('#kitchen-content').innerHTML='';$('#builder-body').innerHTML='';$('#ingredient-results').innerHTML='';for(const id of ['ingredient-picker','purchase-review','checkout-confirm','plan-recipe-dialog','grocery-edit-dialog','recipe-list-dialog','quick-recipe-editor','grocery-store-dialog','grocery-item-offers','grocery-price-plan'])if($('#'+id).open)$('#'+id).close();if(document.querySelector('#recipe-builder.active,#kitchen-planner.active'))goto('dashboard')}$('#kitchen-nav').hidden=!current}
 window.addEventListener('pantry-account-updated',accountChanged);accountChanged();render();
 })();

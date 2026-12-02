@@ -93,11 +93,18 @@ def usda_stores(zip_code):
 
 def kroger_stores(zip_code):
  result=[]
+ try:
+  center=read('https://api.zippopotam.us/us/'+zip_code)['places'][0]
+  origin=(float(center['latitude']),float(center['longitude']))
+ except (OSError,ValueError,KeyError,TypeError,IndexError):origin=None
  for row in kroger_data('/locations',{'filter.zipCode.near':zip_code,'filter.radiusInMiles':15,'filter.limit':12}):
   identifier=str(row.get('locationId',''))
   if not re.fullmatch(r'\d{4,12}',identifier):continue
   address=row.get('address',{});name=str(row.get('name') or 'Kroger-family store')[:120]
-  result.append({'id':'kroger:'+identifier,'name':name,'address':', '.join(str(address.get(k)) for k in ('addressLine1','city','state','zipCode') if address.get(k)),
+  geo=row.get('geolocation') or {}
+  try:distance=miles(*origin,float(geo['latitude']),float(geo['longitude'])) if origin else None
+  except (KeyError,ValueError,TypeError):distance=None
+  result.append({'distance':distance,'id':'kroger:'+identifier,'name':name,'address':', '.join(str(address.get(k)) for k in ('addressLine1','city','state','zipCode') if address.get(k)),
    'phone':str(row.get('phone',''))[:40],'icon':store_icon(str(row.get('chain',''))) or store_icon('Kroger'),'live_prices':True})
  return result
 
@@ -143,3 +150,42 @@ def quote(store_id,lines):
    failed=True
    break
  return {'prices':prices,'provider_failed':failed}
+
+
+def ingredient_offers(zip_code, line):
+ from concurrent.futures import ThreadPoolExecutor
+ directory=nearby(zip_code)
+ product=line.get('purchase_product') or line['product']
+ name=product.get('name','')
+ barcode=str(product.get('barcode') or '')
+ exact=bool(re.fullmatch(r'\d{8,14}',barcode))
+ term=re.sub(r'^\s*[\d.½¼¾/]+\s*','',name).split(',')[0][:80].strip()
+ if not term:term=name[:80]
+ needed=line.get('purchase_qty') if line['state']=='basket' else line.get('quantity')
+ unit=line.get('purchase_unit') if line['state']=='basket' else line.get('unit')
+ def offers(store):
+  if not store.get('live_prices'):return dict(store,offers=[],price_status='no_feed')
+  sid=store['id'].split(':',1)[1]
+  def load():
+   filters={'filter.locationId':sid,'filter.limit':8}
+   if exact:filters['filter.productId']=barcode
+   else:filters['filter.term']=term
+   return kroger_data('/products',filters)
+  try:products=cached(('ingredient-offers',sid,barcode if exact else term.casefold()),300,load)
+  except PROVIDER_ERRORS:return dict(store,offers=[],price_status='unavailable')
+  matches=[]
+  for row in products:
+   upc=str(row.get('upc',''))
+   if not upc or exact and upc.lstrip('0')!=barcode.lstrip('0'):continue
+   for item in row.get('items',[]):
+    if (item.get('inventory') or {}).get('stockLevel')=='TEMPORARILY_OUT_OF_STOCK':continue
+    try:
+     price=Decimal(str((item.get('price') or {}).get('regular')))
+     if not price.is_finite() or not 0<price<=100000:continue
+    except InvalidOperation:continue
+    matches.append({'barcode':upc,'product':str(row.get('description') or name)[:160],
+     'size':str(item.get('size') or '')[:80],'cents':int(price*100),'exact':exact})
+    break
+  return dict(store,offers=matches,price_status='priced' if matches else 'no_match')
+ with ThreadPoolExecutor(max_workers=6) as pool:stores=list(pool.map(offers,directory['stores']))
+ return dict(directory,stores=stores,quantity=needed,unit=unit)

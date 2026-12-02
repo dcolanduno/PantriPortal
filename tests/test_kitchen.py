@@ -98,6 +98,23 @@ class KitchenTests(unittest.TestCase):
   with patch('grocery_prices.nearby',return_value={'stores':[]}) as nearby:
    self.api('grocery-stores','POST',{'zip':'45202'})
    nearby.assert_called_once_with('45202')
+ def test_ingredient_offers_and_price_choice(self):
+  recipe=self.recipe()['recipe']
+  lid=self.api('recipe-list','POST',{'entry_id':secrets.token_hex(12),'recipe_id':recipe['id'],'list_name':'Prices'})['list_id']
+  line=self.api('lists/'+lid)['lines'][0]
+  path='lines/'+line['id']
+  stores=[{'id':'kroger:12345','name':'Kroger','live_prices':True},{'id':'usda:1','name':'Other'}]
+  product={'upc':'012345678901','description':'Eggs','items':[{'size':'12 ct','price':{'regular':3.49}}]}
+  with patch('grocery_prices.nearby',return_value={'stores':stores,'warnings':[]}),patch('grocery_prices.kroger_data',return_value=[product]):
+   result=self.api(path+'/offers','POST',{'zip':'45202'})
+  self.assertEqual(result['stores'][0]['offers'][0]['cents'],349)
+  self.assertFalse(result['stores'][0]['offers'][0]['exact'])
+  self.assertEqual(result['stores'][1]['price_status'],'no_feed')
+  selected={'choice':dict(result['stores'][0]['offers'][0],store='Kroger',packages=2),'revision':line['revision']}
+  self.api(path+'/price-choice','POST',selected)
+  self.assertEqual(self.api('lists/'+lid)['lines'][0]['price_choice']['packages'],2)
+  self.api(path+'/price-choice','POST',selected,409)
+  self.call(self.b,'/api/kitchen/'+path+'/offers','POST',{'zip':'45202'},self.ub['csrf'],404)
  def test_grocery_generation_is_repeat_safe_and_lists_are_private(self):
   r=self.recipe()['recipe'];p=self.plan(r['id']);lid=self.shopping()
   self.assertEqual(self.api('lists/'+lid+'/from-plans','POST',{'plan_ids':[p]})['added'],1)
