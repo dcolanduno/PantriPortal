@@ -16,6 +16,28 @@ class AdministrationTests(unittest.TestCase):
    c.execute("UPDATE users SET role='admin' WHERE id=?",(self.admin_id,))
   self.csrf=self.admin_session['csrf']
  def ops(self,path,method='GET',data=None,status=200):return self.call(self.admin,'/api/admin/ops/'+path,method,data,self.csrf,status)
+ def test_recipe_records_filter_by_ingredients_and_origin(self):
+  from urllib.parse import urlencode
+  def records(**filters):
+   return self.ops('content?'+urlencode(dict(kind='recipes',**filters)))['records']
+  fixture={'name':'Fixture mushroom dinner','ingredients':['Chicken breast','Button mushrooms'],
+           'instructions':['Serve with tofu.']}
+  for provider,visibility in [('marthastewart','personal'),('created','personal'),('created','household')]:
+   body=dict(fixture,source_provider=provider)
+   rid=secrets.token_hex(12)
+   with server.db() as c:
+    home=c.execute('SELECT home_id FROM users WHERE id=?',(self.user_id,)).fetchone()[0]
+    if visibility=='personal':
+     c.execute('INSERT INTO personal_recipes VALUES(?,?,?,?,?)',(rid,home,self.user_id,json.dumps(body),time.time()))
+    else:
+     c.execute('INSERT INTO recipes(id,home_id,owner_id,body,created) VALUES(?,?,?,?,?)',
+      (rid,home,self.user_id,json.dumps(body),time.time()))
+   origin={'personal':'user','household':'family'}[visibility] if provider=='created' else 'provider:Martha Stewart'
+   self.assertIn(rid,[r['id'] for r in records(q='chicken AND mushroom',source=origin)])
+   self.assertNotIn(rid,[r['id'] for r in records(q='chicken AND tofu',source=origin)])
+  self.assertTrue(all(row['kind']=='builtin' for row in records(source='system')))
+  self.assertTrue(records(source='system',q='cheddar'))
+
  def test_delegated_permissions_are_enforced_on_new_and_legacy_routes(self):
   self.ops('users','PATCH',{'id':self.user_id,'role':'author','allow':['audit.read','users.read'],'deny':[]})
   me=self.call(self.user,'/api/me');self.assertEqual(me['role'],'author');self.assertIn('audit.read',me['permissions'])

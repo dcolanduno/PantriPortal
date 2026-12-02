@@ -7,7 +7,7 @@
   ['Content',[['content','Inventory and recipes','content.read'],['sections','Home inventory sections','content.read'],['integrations','Recipe connections','integrations.read'],['images','Image checks and repairs','images.manage']]],
   ['Operations',[['diagnostics','Health diagnostics','health.read'],['database','Database and recovery','database.read'],['metrics','Activity metrics','audit.read'],['logs','Activity and error logs','audit.read'],['errors','Error reference and guide','audit.read']]]
  ];
- let grants=[],info=null,offset=0,filter={},editing=null,editingUser=null,sectionEditing=null,contentKind='inventory',contentQuery='',contentOffset=0;
+ let grants=[],info=null,offset=0,filter={},editing=null,editingUser=null,sectionEditing=null,contentKind='inventory',contentQuery='',contentOffset=0,contentRequest=0;
  const host=document.createElement('section');
  host.id='admin-center';
  host.className='section';
@@ -109,7 +109,12 @@
   }
   if(tab==='sections')return sections();
   if(tab==='content'){
-   view('<h3>Inventory and recipe records</h3><div class="ops-nav"><button class="secondary" data-ops-kind="inventory">All inventory</button><button class="secondary" data-ops-kind="recipes">All recipes</button></div><form id="ops-content-search" class="search-row"><label>Find a record<input name="q" type="search" placeholder="Title, account, category, author or tags" maxlength="120"></label><button class="secondary">Search</button></form><div id="ops-content-pages" class="ops-nav"></div><div id="ops-content-list"></div><div id="ops-content-editor"></div>');contentQuery='';return content('inventory');
+   view('<h3>Inventory and recipe records</h3><div class="ops-nav"><button class="secondary" data-ops-kind="inventory">All inventory</button><button class="secondary" data-ops-kind="recipes">All recipes</button></div><form id="ops-content-search" class="search-row"><label>Find a record<input name="q" type="search" placeholder="Title, account, category, author or tags" maxlength="120"></label><button class="secondary">Search</button></form><div id="ops-recipe-filters" hidden>'+recipeFilterControls('ops-recipe-filter')+'</div><div id="ops-content-pages" class="ops-nav"></div><div id="ops-content-list"></div><div id="ops-content-editor"></div>');contentQuery='';
+   let timer;const recipeFilters=$('#ops-recipe-filters');
+   mountRecipeFilters('ops-recipe-filter',()=>{clearTimeout(timer);timer=setTimeout(()=>{
+    if(recipeFilters.isConnected&&contentKind==='recipes')content('recipes').catch(failure);
+   },250)});
+   return content('inventory');
   }
   if(tab==='images'){status('');return bridge.images()}
  }
@@ -133,10 +138,16 @@
  async function errorDetail(code,reference){const d=await api('admin/ops/errors?code='+encodeURIComponent(code));const e=d.errors[0];if(!e)throw new Error('Error reference not found.');$('#ops-error-title').textContent=e.code;$('#ops-error-detail').innerHTML=`<h3>${esc(e.message)}</h3><h4>What it means</h4><p>${esc(e.meaning)}</p><h4>What to check</h4><p>${esc(e.checks)}</p><p>Keep the request reference when reporting this problem.</p>`;if(reference){const incident=await api('admin/ops/incident?reference='+encodeURIComponent(reference));$('#ops-error-detail').insertAdjacentHTML('beforeend',`<h4>This occurrence</h4><p>Reference ${esc(reference)} · ${esc(incident.event.actor)} · ${esc(new Date(incident.event.created*1000).toLocaleString())}</p>${incident.context?`<details><summary>Diagnostic details</summary><p>${esc(incident.context.error_class)}</p>${incident.context.frames.map(f=>`<p>${esc(f.file)} line ${f.line} · ${esc(f.function)}</p>`).join('')}</details>`:''}`)}if(!$('#ops-error-dialog').open)$('#ops-error-dialog').showModal()}
  async function content(kind,offset=0){
   contentKind=kind;contentOffset=offset;
-  const d=await api('admin/ops/content?'+new URLSearchParams({kind,q:contentQuery,offset}));
-  if(!$('#ops-content-pages'))return;
+  const recipesMode=kind==='recipes', request=++contentRequest, pages=$('#ops-content-pages');
+  $('#ops-content-search').hidden=recipesMode;
+  $('#ops-recipe-filters').hidden=!recipesMode;
+  let filters={q:contentQuery};
+  if(recipesMode){updateRecipeSourceOptions('ops-recipe-filter',[]);filters=recipeFilterState('ops-recipe-filter')}
+  const d=await api('admin/ops/content?'+new URLSearchParams({kind,offset,...filters}));
+  if(request!==contentRequest||pages!==$('#ops-content-pages'))return;
+  if(recipesMode)$('#ops-recipe-filter-count').textContent=`${d.records.length} recipes on this page`;
   $('#ops-content-pages').innerHTML=`<button class="secondary" id="ops-content-prev" ${offset===0?'disabled':''}>Previous</button><span>Page ${offset/50+1}</span><button class="secondary" id="ops-content-next" ${d.has_more?'':'disabled'}>Next</button>`;
-  $('#ops-content-list').innerHTML=d.records.map(r=>`<div class="ops-row" data-content-name="${esc((r.name+' '+r.owner).toLowerCase())}"><div><strong>${esc(r.name)}</strong><p>${esc(r.owner||'')} · ${esc(r.kind)}${r.home_section?' · '+esc(r.home_section):''}</p></div>${has('content.manage')?`<button class="secondary" data-ops-edit="${esc(r.id)}" data-kind="${esc(r.kind)}">Edit record</button>`:''}</div>`).join('')||'<p>No records</p>'}
+  $('#ops-content-list').innerHTML=d.records.map(r=>`<div class="ops-row" data-content-name="${esc((r.name+' '+r.owner).toLowerCase())}"><div><strong>${esc(r.name)}</strong><p>${esc(r.owner||'')} · ${esc(r.kind)}${r.home_section?' · '+esc(r.home_section):''}</p></div>${r.kind!=='builtin'&&has('content.manage')?`<button class="secondary" data-ops-edit="${esc(r.id)}" data-kind="${esc(r.kind)}">Edit record</button>`:''}</div>`).join('')||'<p>No records</p>'}
  async function editRecord(id,kind){const d=await api('admin/ops/content/detail?'+new URLSearchParams({id,kind}));editing={id,kind,revision:d.revision};const sectionOptions=kind==='inventory'?(await api('home-sections')).sections:[];const keys=kind==='inventory'?['name','brand','category','location','unit','qty','notes','home_section','is_food','weight','bestBy','store','storage']:['name','description','ingredients','instructions','notes','time','prepTime','cookTime','totalTime','yield','category','cuisine','keywords','author'].filter(key=>!d.record.guided||!['ingredients','yield'].includes(key));$('#ops-content-editor').innerHTML='<h4>Edit saved record</h4><p>Only these fields are changed. A concurrent edit will prevent this save.</p><form id="ops-content-form" class="ops-form">'+keys.map(k=>k==='home_section'?`<label>Home section<select name="home_section"><option value="">Choose a Home section</option>${sectionOptions.map(s=>`<option value="${esc(s.id)}" ${d.record[k]===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select></label>`:k==='is_food'?`<label>Item belongs to<select name="is_food"><option value="true" ${d.record[k]!==false?'selected':''}>Kitchen</option><option value="false" ${d.record[k]===false?'selected':''}>Home inventory</option></select></label>`:`<label>${esc(k==='qty'?'Quantity':k.replaceAll('_',' '))}<textarea name="${k}">${esc(Array.isArray(d.record[k])?d.record[k].join('\n'):d.record[k]??'')}</textarea></label>`).join('')+'<button class="primary">Save record</button><button type="button" class="secondary" id="ops-edit-cancel">Cancel</button></form>'+(has('images.manage')?'<label class="file-button secondary">Upload replacement image<input type="file" accept="image/*" id="ops-content-photo"></label><p>Save text edits before replacing the image. The old image is retained.</p>':'');editing.original=Object.fromEntries(new FormData($('#ops-content-form')));$('#ops-content-editor').scrollIntoView({block:'start',behavior:'smooth'})}
  async function editUser(id){
   const [d,detail]=await Promise.all([api('admin/ops/users'),api('admin/ops/users/detail?'+new URLSearchParams({id}))]);

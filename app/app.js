@@ -35,33 +35,54 @@ let recipeReturnPage='recipes';
 function renderRecipeDetail(r){const host=$('#recipe-detail-content'),image=recipeImage(r),steps=Array.isArray(r.instructions)?r.instructions:[],ingredients=Array.isArray(r.ingredients)?r.ingredients:[],time=[r.prepTime,r.cookTime].filter(Boolean).map(recipeDuration).join(' + ')||recipeDuration(r.totalTime)||r.time||'';activeRecipeId=recipeKey(r);const activeKey=activeRecipeId,nutrition=r.nutrition&&typeof r.nutrition==='object'?Object.entries(r.nutrition).map(([k,v])=>`${k.replace(/([A-Z])/g,' $1')}: ${v}`).join(' · '):'';host.innerHTML=`<button class="secondary recipe-back" data-recipe-back>← All recipes</button><article class="recipe-detail-card"><img class="recipe-detail-image" id="recipe-detail-image" src="${esc(image)}" alt="Finished ${esc(r.name)}" onerror="this.onerror=null;this.src='/web-assets/assets/recipe-fallback.jpg'"><div class="recipe-detail-body"><div class="recipe-detail-heading"><div><div class="eyebrow">FULL RECIPE</div><h2>${r.icon||'🍽️'} ${esc(r.name)}</h2>${recipeSourceMark(r)}<p class="recipe-description">${esc(r.description||'A recipe from your household collection.')}</p></div><span class="detail-match">${r.matched.length} of ${ingredients.length} ingredients in stock</span></div><div class="recipe-facts">${r.prepTime?`<span><strong>Prep time</strong>${esc(recipeDuration(r.prepTime))}</span>`:''}${r.cookTime?`<span><strong>Cook time</strong>${esc(recipeDuration(r.cookTime))}</span>`:''}${time?`<span><strong>${r.totalTime?'Total time':'Time'}</strong>${esc(time)}</span>`:''}${r.yield?`<span><strong>Serves</strong>${esc(r.yield)}</span>`:''}${r.category?`<span><strong>Category</strong>${esc(r.category)}</span>`:''}${r.cuisine?`<span><strong>Cuisine</strong>${esc(r.cuisine)}</span>`:''}${r.author?`<span><strong>By</strong>${esc(r.author)}</span>`:''}${r.rating?`<span><strong>Rating</strong>★ ${esc(r.rating)}${r.ratingCount?' ('+esc(r.ratingCount)+')':''}</span>`:''}</div>${r.keywords?`<p class="recipe-keywords">${esc(r.keywords)}</p>`:''}<div class="recipe-detail-grid"><section><h3>Ingredients</h3><ul class="recipe-ingredients">${ingredients.map(n=>`<li class="${ingredientInStock(n)?'in-stock':''}"><span>${ingredientInStock(n)?'✓':'○'}</span>${esc(n)}</li>`).join('')||'<li>Ingredients were not included with this recipe.</li>'}</ul></section><section><h3>Cooking instructions</h3><ol class="recipe-instructions">${steps.map(s=>`<li>${esc(s)}</li>`).join('')||'<li>Instructions were not included with this recipe.</li>'}</ol></section></div>${nutrition?`<section class="recipe-nutrition"><h3>Nutrition</h3><p>${esc(nutrition)}</p></section>`:''}<div class="recipe-detail-footer"><span>${r.owner?'Added by '+esc(r.owner):'PantriPortal recipe'}</span>${r.source_url&&/^https:\/\//i.test(r.source_url)?`<a href="${esc(r.source_url)}" target="_blank" rel="noopener">Original recipe at ${esc(r.attribution?.name||r.source||'source')} ↗</a>`:''}</div><p id="recipe-image-status" class="recipe-image-status" role="status">${r.image_generated?'Dish image generated for this recipe.':''}</p></div></article>`;window.PantryKitchenDetail?.(r,host);goto('recipe-detail');window.scrollTo({top:0,behavior:'smooth'});if(!r.image&&r.id&&window.PantryRequestRecipeImage)window.PantryRequestRecipeImage(r.id,(image,status)=>{if(activeRecipeId!==activeKey)return;const img=$('#recipe-detail-image'),msg=$('#recipe-image-status');if(image&&img)img.src=image;if(msg)msg.textContent=status})}
 function openRecipe(id,push=true){let r=matchedRecipes().find(x=>recipeKey(x)===id);if(!r){const original=[...recipes,...(window.PantryImportedRecipes||[])].find(x=>recipeKey(x)===id);if(original)r={...original,matched:(original.ingredients||[]).filter((n,index)=>recipeIngredientInStock(original,n,index)),missing:(original.ingredients||[]).filter((n,index)=>!recipeIngredientInStock(original,n,index))}}if(!r)return;if(push){const current=document.querySelector('.section.active')?.id;recipeReturnPage=current&&current!=='recipe-detail'?current:'recipes';history.pushState({recipe:id},'',`#recipe/${encodeURIComponent(id)}`)}renderRecipeDetail(r)}
 window.PantryOpenRecipe=openRecipe;
-function recipeOrigin(recipe){
- if(String(recipe.id).startsWith('builtin-'))return ['built-in','Built-in'];
- if(recipe.source_provider==='created'||recipe.guided)return ['user','User-entered'];
- if(recipe.attribution?.name)return ['provider:'+recipe.attribution.name,recipe.attribution.name];
- return ['other','Other imports'];
+let recipeSearchProviders=[];
+function recipeFilterControls(prefix){
+ return `<div class="recipe-filters" id="${prefix}" role="group" aria-label="Filter recipes">
+  <label class="form-field">Search recipes<input id="${prefix}-search" type="search" maxlength="200" placeholder="Name, ingredient, or keyword" aria-describedby="${prefix}-help"></label>
+  <details class="recipe-source-filter" id="${prefix}-source"><summary>Recipe source <strong>All sources</strong></summary><div class="recipe-source-options"></div></details>
+  <p id="${prefix}-help" class="sub">Try <strong>chicken AND mushroom</strong> for both ingredients, <strong>chicken OR tofu</strong> for either, quotes for a phrase, or <strong>-peanuts</strong> to exclude a word.</p>
+  <p id="${prefix}-count" class="sub" role="status"></p>
+ </div>`;
 }
-function recipeSearchText(value){
- return String(value??'').toLocaleLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+function mountRecipeFilters(prefix, onChange){
+ const host=$('#'+prefix), source=host.querySelector('details');
+ host.querySelector('input').addEventListener('input',onChange);
+ source.addEventListener('click',event=>{
+  const option=event.target.closest('[data-recipe-origin]');
+  if(!option)return;
+  source.dataset.value=option.dataset.recipeOrigin;
+  source.querySelector('summary strong').textContent=option.textContent.trim();
+  for(const button of source.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button===option));
+  source.open=false;
+  source.querySelector('summary').focus();
+  onChange();
+ });
+ source.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&source.open){source.open=false;source.querySelector('summary').focus()}
+ });
+}
+function recipeFilterState(prefix){
+ return {q:$('#'+prefix+'-search').value, source:$('#'+prefix+'-source').dataset.value||''};
+}
+function updateRecipeSourceOptions(prefix,rows){
+ const source=$('#'+prefix+'-source'), selected=source.dataset.value||'';
+ const options=[{id:'',name:'All sources'},...PantryRecipeSearch.sourceOptions(rows,recipeSearchProviders)];
+ const host=source.querySelector('.recipe-source-options'), signature=JSON.stringify(options);
+ if(host.dataset.options===signature)return;
+ host.dataset.options=signature;
+ const active=options.find(option=>option.id===selected)||options[0];
+ source.dataset.value=active.id;
+ source.querySelector('summary strong').textContent=active.name;
+ host.innerHTML=options.map(option=>{
+  const logo=/^\/web-assets\/assets\/recipe-source-[a-z0-9]+\.png$/.test(option.logo||'')
+   ?`<img src="${esc(option.logo)}" width="22" height="22" alt="" loading="lazy" onerror="this.remove()">`:'';
+  return `<button type="button" data-recipe-origin="${esc(option.id)}" aria-pressed="${option.id===active.id}">${logo}${esc(option.name)}</button>`;
+ }).join('');
 }
 function filterRecipes(prefix,rows){
- const source=$('#'+prefix+'-source'),previous=source.value;
- const origins=new Map(rows.map(recipeOrigin));
- const options=[new Option('All sources',''),...[...origins].sort((a,b)=>a[1].localeCompare(b[1])).map(([key,label])=>new Option(label,key))];
- if(source.options.length!==options.length||options.some((option,i)=>source.options[i].text!==option.text||source.options[i].value!==option.value)){
-  source.replaceChildren(...options);
-  source.value=origins.has(previous)?previous:'';
- }
- const query=recipeSearchText($('#'+prefix+'-search').value);
- const terms=query?query.split(' '):[];
- const filtered=rows.filter(recipe=>{
-  const [key,origin]=recipeOrigin(recipe);
-  if(source.value&&source.value!==key)return false;
-  if(!terms.length)return true;
-  const text=recipeSearchText([recipe.name,recipe.description,recipe.author,recipe.owner,recipe.category,
-   recipe.cuisine,recipe.keywords,recipe.source,origin,...(recipe.ingredients||[]),...(recipe.instructions||[])].join(' '));
-  return terms.every(term=>text.includes(term));
- });
+ updateRecipeSourceOptions(prefix,rows);
+ const {q,source}=recipeFilterState(prefix), groups=PantryRecipeSearch.parse(q);
+ const filtered=rows.filter(recipe=>(!source||PantryRecipeSearch.origin(recipe).id===source)&&PantryRecipeSearch.matches(recipe,groups));
  $('#'+prefix+'-count').textContent=`${filtered.length} of ${rows.length} recipes`;
  return filtered;
 }
@@ -69,8 +90,8 @@ function renderRecipeList(){
  const rows=filterRecipes('recipe-filter',matchedRecipes(false));
  $('#recipe-list').innerHTML=rows.map(recipeCard).join('')||'<p class="empty">No recipes match your search and source filters.</p>';
 }
-$('#recipe-filter-search').addEventListener('input',renderRecipeList);
-$('#recipe-filter-source').addEventListener('change',renderRecipeList);
+$('#recipe-filter-controls').innerHTML=recipeFilterControls('recipe-filter');
+mountRecipeFilters('recipe-filter',renderRecipeList);
 function render(){
 const scoped=modeItems();
 const units=scoped.reduce((s,i)=>s+Number(i.qty||0),0), locs=new Set(scoped.map(i=>i.location)).size;

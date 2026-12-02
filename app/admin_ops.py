@@ -1,9 +1,50 @@
 """Permission-scoped administration and private, tamper-evident operational records."""
-import csv,hashlib,hmac,io,json,os,re,secrets,shutil,sqlite3,tarfile,threading,time,types
+import csv,hashlib,hmac,io,json,os,re,secrets,shutil,sqlite3,tarfile,threading,time,types,unicodedata
 from pathlib import Path
 from contextlib import closing
 
 ROOT=Path(__file__).resolve().parent
+def recipe_search_text(value):
+ text=unicodedata.normalize('NFD',str('' if value is None else value).lower())
+ return ' '.join(''.join(c if c.isalnum() else ' ' for c in text if not unicodedata.category(c).startswith('M')).split())
+
+def recipe_search_query(query):
+ groups=[[]]
+ for token in re.findall(r'-?"[^"]*"|\S+',query):
+  if token=='OR':groups.append([])
+  else:groups[-1].append(token)
+ parsed=[]
+ for group in groups:
+  terms=[(value,token.startswith('-')) for token in group if token!='AND' and (value:=recipe_search_text(token))]
+  if terms:parsed.append(('AND' in group,terms))
+ return parsed
+
+def recipe_content_filter(search, source):
+ groups=recipe_search_query(search);providers=_api.recipe_sources_for_attribution()
+ def matches(raw,owner,kind):
+  recipe=json.loads(raw)
+  if kind=='builtin':
+   key,name='system','System Created'
+  elif recipe.get('source_provider')=='created' or recipe.get('guided'):
+   key,name=('family','Family Created') if kind=='recipes' else ('user','User Created')
+  elif attribution:=_api.recipe_attribution(recipe,providers):
+   name=attribution['name'];key='provider:'+name
+  else:key,name='other','Other imports'
+  if source and source!=key:return False
+  if not groups:return True
+  ingredients=recipe.get('ingredients') or []
+  ingredients=ingredients if isinstance(ingredients,list) else [ingredients]
+  directions=recipe.get('instructions') or []
+  directions=directions if isinstance(directions,list) else [directions]
+  lines=[' '+recipe_search_text(line)+' ' for line in ingredients]
+  text=recipe_search_text(' '.join(str(value or '') for value in [name,owner,*ingredients,*directions,
+   *(recipe.get(key) for key in ('name','description','author','category','cuisine','keywords','source','notes'))]))
+  def found(term, ingredients_only):
+   if not ingredients_only:return term in text
+   return any(' '+term+ending in line for line in lines for ending in (' ','s ','es '))
+  return any(all(found(term,ingredients_only)!=exclude for term,exclude in terms) for ingredients_only,terms in groups)
+ return matches
+
 PERMISSIONS={
  'health.read':'Run application diagnostics','database.read':'Read database statistics',
  'database.backup':'Create private recovery backups','users.read':'View all accounts',
@@ -506,7 +547,15 @@ def handle(h,path,q,user,method_override=None):
   try:offset=max(0,int(q.get('offset',['0'])[0]))
   except ValueError:raise _api.Problem(400,'Choose a valid content page.')
   if offset>2147483647:raise _api.Problem(400,'Choose a valid content page.')
-  search=q.get('q',[''])[0].strip()[:120]
+  search=q.get('q',[''])[0].strip()[:200 if kind=='recipes' else 120]
+  if kind=='recipes':
+   source+=" UNION ALL SELECT json_extract(value,'$.id'),value,'PantriPortal','builtin',0 FROM json_each(?)"
+   query=f"""WITH records AS ({source}) SELECT id,kind,owner,json_extract(body,'$.name') AS name
+    FROM records WHERE matches_recipe(body,owner,kind) ORDER BY timestamp DESC,kind,id LIMIT 51 OFFSET ?"""
+   with _api.db() as c:
+    c.create_function('matches_recipe',3,recipe_content_filter(search,q.get('source',[''])[0][:200]),deterministic=True)
+    rows=[dict(row) for row in c.execute(query,((ROOT/'builtin-recipes.json').read_text(encoding='utf-8'),offset))]
+   h.send(200,{'records':rows[:50],'has_more':len(rows)>50});return True
   query='''WITH records AS ('''+source+''') SELECT id,kind,owner,
    json_extract(body,'$.name') AS name,json_extract(body,'$.home_section') AS home_section
    FROM records WHERE instr(lower(coalesce(json_extract(body,'$.name'),'') || ' ' ||

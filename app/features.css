@@ -35,3 +35,11 @@ dialog{border:1px solid #dce6d5;border-radius:18px;padding:24px;max-width:620px;
 .recipe-filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 8px 12px; margin: 16px 0; }
 .recipe-filters p { grid-column: 1 / -1; font-size: 13px; }
 @media (max-width: 520px) { .recipe-filters { grid-template-columns: 1fr; } }
+
+.recipe-source-filter { position: relative; align-self: end; }
+.recipe-source-filter summary { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; background: white; }
+.recipe-source-filter summary strong { margin-left: 6px; }
+.recipe-source-options { position: absolute; z-index: 3; top: calc(100% + 4px); right: 0; width: min(100%, 22rem); max-height: 19rem; overflow: auto; border: 1px solid var(--line); background: white; padding: 5px; border-radius: 10px; box-shadow: 0 8px 24px #0002; }
+.recipe-source-options button { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; color: var(--ink); background: white; }
+.recipe-source-options button[aria-pressed=true], .recipe-source-options button:hover { background: var(--mint); }
+.recipe-source-options img { object-fit: contain; }

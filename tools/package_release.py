@@ -13,7 +13,7 @@ def build(ref,output,component='application'):
  if origin.rstrip('/') not in (REPOSITORY,REPOSITORY.removesuffix('.git'),'git@github.com:dcolanduno/PantriPortal.git'):raise SystemExit('Origin is not the designated PantriPortal repository.')
  git('fetch','--quiet','origin')
  if subprocess.run(['git','-C',str(ROOT),'merge-base','--is-ancestor',sha,'origin/main'],check=False).returncode:raise SystemExit('The release commit must already be pushed to origin/main.')
- paths=['app/'] if component=='application' else ['mobile/','app/prescription-label.js','app/builtin-recipes.json']
+ paths=['app/'] if component=='application' else ['mobile/','app/prescription-label.js','app/builtin-recipes.json','app/web-assets/assets/recipe-search.js']
  archive=git('archive','--format=zip',sha,*paths);files={}
  with zipfile.ZipFile(io.BytesIO(archive)) as source:
   for entry in source.infolist():

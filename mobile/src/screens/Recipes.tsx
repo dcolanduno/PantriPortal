@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Image, Modal, StyleSheet, Text, View } from "react-native";
+import { Image, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { ORIGIN, request, type User } from "../api";
 import {
   Button,
@@ -13,9 +13,15 @@ import {
   useTask,
   confirm,
 } from "../ui";
+const recipeSearch = require("../../../app/web-assets/assets/recipe-search.js");
+type SourceOption = { id: string; name: string; logo?: string };
+
 export default function Recipes({ user }: { user: User }) {
   const [recipes, setRecipes] = useState<any[]>([]),
     [query, setQuery] = useState(""),
+    [providers, setProviders] = useState<SourceOption[]>([]),
+    [source, setSource] = useState(""),
+    [showSources, setShowSources] = useState(false),
     [selected, setSelected] = useState<any>(null),
     [create, setCreate] = useState(false),
     [url, setUrl] = useState(""),
@@ -31,7 +37,22 @@ export default function Recipes({ user }: { user: User }) {
   }
   useEffect(() => {
     load();
+    let active = true;
+    request("/api/signup/recipe-services").then(({ providers }) => {
+      if (active) setProviders(providers);
+    }).catch(() => {});
+    return () => { active = false; };
   }, []);
+  const sources: SourceOption[] = [
+    { id: "", name: "All sources" },
+    ...recipeSearch.sourceOptions(recipes, providers),
+  ];
+  const currentSource = sources.find((option) => option.id === source) || sources[0];
+  const groups = recipeSearch.parse(query);
+  const results = recipes.filter((recipe) =>
+    (!currentSource.id || recipeSearch.origin(recipe).id === currentSource.id) &&
+    recipeSearch.matches(recipe, groups),
+  );
   return (
     <Page
       title="Recipes to return to"
@@ -39,7 +60,28 @@ export default function Recipes({ user }: { user: User }) {
       onRefresh={load}
       refreshing={task.busy}
     >
-      <Field label="Find a recipe" value={query} onChangeText={setQuery} />
+      <Field label="Search recipes" value={query} onChangeText={setQuery} maxLength={200} />
+      <Text style={s.subtitle}>
+        Try chicken AND mushroom for both ingredients, chicken OR tofu for either,
+        quotes for a phrase, or -peanuts to exclude a word.
+      </Text>
+      <Button title={`Recipe source · ${currentSource.name}`} secondary onPress={() => setShowSources(true)} />
+      <Modal visible={showSources} animationType="slide" onRequestClose={() => setShowSources(false)}>
+        <Page title="Recipe source" description="Choose one source to filter the recipe list.">
+          <Button title="Close sources" secondary onPress={() => setShowSources(false)} />
+          {sources.map((option) => (
+            <Pressable key={option.id} accessibilityRole="radio"
+              accessibilityState={{ selected: option.id === currentSource.id }}
+              onPress={() => { setSource(option.id); setShowSources(false); }}
+              style={searchStyles.source}>
+              {option.logo ? <Image source={{ uri: ORIGIN + option.logo }}
+                style={searchStyles.logo} accessibilityIgnoresInvertColors /> : null}
+              <Text style={s.text}>{option.name}{option.id === currentSource.id ? " ✓" : ""}</Text>
+            </Pressable>
+          ))}
+        </Page>
+      </Modal>
+      <Text style={s.subtitle} accessibilityLiveRegion="polite">{results.length} of {recipes.length} recipes</Text>
       <Button
         title="Create recipe"
         onPress={() => {
@@ -81,9 +123,10 @@ export default function Recipes({ user }: { user: User }) {
           started.
         </Text>
       ) : null}
-      {recipes
-        .filter((r) => r.name.toLowerCase().includes(query.toLowerCase()))
-        .map((r) => (
+      {recipes.length > 0 && results.length === 0 ? (
+        <Text style={s.subtitle}>No recipes match your search and source filters.</Text>
+      ) : null}
+      {results.map((r) => (
           <Card key={r.id}>
             <Text style={s.h2}>{r.name}</Text>
             <RecipeSource source={r.attribution} />
@@ -267,6 +310,9 @@ function RecipeEditor({
   const [name, setName] = useState(initial?.name || ""),
     [servings, setServings] = useState(String(initial?.servings || 2)),
     [query, setQuery] = useState(""),
+    [providers, setProviders] = useState<SourceOption[]>([]),
+    [source, setSource] = useState(""),
+    [showSources, setShowSources] = useState(false),
     [found, setFound] = useState<any[]>([]),
     [lines, setLines] = useState<any[]>(
       (initial?.ingredient_lines || []).map((l: any) => ({
@@ -424,3 +470,8 @@ function RecipeEditor({
     </Page>
   );
 }
+
+const searchStyles = StyleSheet.create({
+  source: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 12 },
+  logo: { width: 24, height: 24, resizeMode: "contain" },
+});
