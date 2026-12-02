@@ -24,7 +24,7 @@ class AppTests(unittest.TestCase):
   server.RATE.clear();self.a=client();self.b=client()
   self.ua=self.register(self.a);self.ub=self.register(self.b)
  def test_health_reports_the_running_version_and_build(self):
-  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.6','build':server.release_build()})
+  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.7','build':server.release_build()})
  def call(self,c,path,method='GET',data=None,csrf='',status=200,origin=None):
   req=urllib.request.Request(self.base+path,method=method,data=json.dumps(data).encode() if data is not None else None,headers={'Content-Type':'application/json','Origin':origin or self.base,'X-CSRF-Token':csrf})
   try:r=c.open(req,timeout=20)
@@ -229,6 +229,23 @@ class AppTests(unittest.TestCase):
    self.assertEqual(recipe['name'],'Fixture soup')
    self.assertEqual(recipe['ingredients'],['water'])
    self.assertEqual(recipe['instructions'],['Boil water.'])
+
+ def test_saved_html_uses_provider_parser_without_network(self):
+  url='https://healthyeating.nhlbi.nih.gov/recipedetail.aspx?rId=1'
+  markup=f"""<link rel="canonical" href="{url}">
+  <h1>Fixture stock</h1><div id="ingredients"><p>2 cups of water</p></div>
+  <div id="recipe_directions"><div class="steptext">Bring to a boil.</div></div>"""
+  upload={'filename':'recipe.html','file':base64.b64encode(markup.encode()).decode()}
+  # Use a direct call here so blocking outbound sockets cannot interfere with the test client.
+  with patch.object(server.socket.socket,'connect',side_effect=AssertionError('Unexpected outbound connection')) as connect:
+   recipe,=server.parse_export_file(base64.b64decode(upload['file']),upload['filename'])
+   connect.assert_not_called()
+  self.assertEqual(recipe['source_url'],url)
+  self.assertEqual(recipe['ingredients'],['2 cups of water'])
+  self.assertEqual(recipe['instructions'],['Bring to a boil.'])
+  self.call(self.a,'/api/recipes/import-export','POST',upload,self.ua['csrf'],201)
+  saved=self.call(self.a,'/api/recipes')['recipes'][0]
+  self.assertEqual((saved['name'],saved['source_url']),('Fixture stock',url))
 
  def test_saved_martha_page_keeps_original_link_and_reports_provider_block(self):
   url='https://www.marthastewart.com/recipe/example'

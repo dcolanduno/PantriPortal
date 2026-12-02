@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.19.6'
+APP_VERSION='0.19.7'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -284,6 +284,34 @@ def recipe_json_nodes(markup):
     stack.extend(node[key] for key in ('@graph','mainEntity','recipe','itemListElement','item') if key in node)
    elif isinstance(node,list):stack.extend(reversed(node))
 
+def extract_recipe_markup(markup,url=''):
+ from recipe_scrapers import scrape_html
+ from bs4 import BeautifulSoup
+ try:
+  if not url:
+   canonical=BeautifulSoup(markup,'html.parser').find('link',rel='canonical',href=True)
+   candidate=canonical.get('href','') if canonical else ''
+   if isinstance(candidate,str) and len(candidate)<=1200:
+    parts=urllib.parse.urlsplit(candidate)
+    if parts.scheme=='https' and parts.hostname and not parts.username and not parts.password and parts.port in (None,443):
+     url=urllib.parse.urlunsplit((parts.scheme,parts.netloc,parts.path,parts.query,''))
+  parser=scrape_html(markup,org_url=url or 'https://recipe.invalid/',online=False,supported_only=False,best_image=False)
+  data={'@type':'Recipe','name':parser.title(),'recipeIngredient':parser.ingredients(),
+        'recipeInstructions':parser.instructions_list()}
+ except Exception:
+  return None
+ for key,method in [('image','image'),('description','description'),('author','author'),
+                    ('recipeYield','yields'),('recipeCategory','category'),('recipeCuisine','cuisine')]:
+  try:data[key]=getattr(parser,method)()
+  except Exception:continue
+ for key,method in [('prepTime','prep_time'),('cookTime','cook_time'),('totalTime','total_time')]:
+  try:
+   minutes=getattr(parser,method)()
+   if isinstance(minutes,int) and minutes>0:data[key]=f'PT{minutes}M'
+  except Exception:continue
+ recipe=recipe_from_data(data,url)
+ return recipe if recipe and recipe['ingredients'] and recipe['instructions'] else None
+
 def import_recipe_url(url):
  p=validate_public_recipe_url(url);url=urllib.parse.urlunsplit((p.scheme,p.netloc,p.path,p.query,''))
  try:
@@ -297,14 +325,13 @@ def import_recipe_url(url):
   for node in recipe_json_nodes(raw):
    recipe=recipe_from_data(node,page_url)
    if recipe and recipe['ingredients'] and recipe['instructions']:return recipe
-  try:legacy=parse_export_file(raw.encode(),'recipe.html')
+  try:legacy=parse_export_file(raw.encode(),'recipe.html',source_url=page_url)
   except Problem as error:
    if error.status!=422:raise
    legacy=[]
   for entry in legacy:
    if '@type' not in entry and entry.get('ingredients') and entry.get('instructions'):
-    return recipe_from_data({'@type':'Recipe','name':entry['name'],'recipeIngredient':entry['ingredients'],
-     'recipeInstructions':entry['instructions'],'description':entry.get('description',''),'image':entry.get('image','')},page_url)
+    return entry
   raise Problem(422,'No complete recipe was found on that page. Paste the recipe text or upload an export.')
  except urllib.error.HTTPError as error:
   if error.code in (401,402,403,429):raise Problem(422,'The provider blocked direct import. Open the recipe and upload the saved page or paste the recipe text.', 'PP-RECIPE-BLOCKED')
@@ -342,7 +369,7 @@ def recipe_from_export_text(raw,filename):
  if not ingredients and not instructions:return None
  return {'name':name[:200],'ingredients':ingredients[:150],'instructions':instructions[:120],'source':'Recipe export','description':'\n'.join(notes)[:1500],**metadata} if name else None
 
-def parse_export_file(raw,filename,max_recipes=500):
+def parse_export_file(raw,filename,max_recipes=500,*,source_url=''):
  if len(raw)>16_000_000:raise Problem(413,'Choose an export file smaller than 16 MB.')
  out=[];total=0;files=0
  def is_recipe_node(node):
@@ -365,6 +392,11 @@ def parse_export_file(raw,filename,max_recipes=500):
    json_before=len(out)
    rawhtml=content.decode('utf-8','replace')
    out.extend(node for node in recipe_json_nodes(rawhtml) if is_recipe_node(node))
+   if len(out)-json_before<=1 and not any(n.get('recipeIngredient') and n.get('recipeInstructions') for n in out[json_before:]):
+    extracted=extract_recipe_markup(rawhtml,source_url)
+    if extracted:
+     out[json_before:]=[extracted]
+     return
    if len(out)==json_before:
     class Microformat(HTMLParser):
      def __init__(self):super().__init__();self.active=[];self.data={'name':[],'ingredients':[],'instructions':[],'description':[],'image':[]}
@@ -386,7 +418,15 @@ def parse_export_file(raw,filename,max_recipes=500):
     except Exception:pass
     fields=parser.data;name=next(iter(fields['name']),Path(name).stem)
     if name and fields['ingredients']:
-     out.append({'name':name,'ingredients':fields['ingredients'],'instructions':fields['instructions'],'description':next(iter(fields['description']),''),'image':next(iter(fields['image']),''),'source':Path(filename).stem})
+     description=next(iter(fields['description']),'')
+     image=next(iter(fields['image']),'')
+     if source_url:
+      recipe=recipe_from_data({'@type':'Recipe','name':name,'recipeIngredient':fields['ingredients'],
+       'recipeInstructions':fields['instructions'],'description':description,'image':image},source_url)
+      if recipe:out.append(recipe)
+     else:
+      out.append({'name':name,'ingredients':fields['ingredients'],'instructions':fields['instructions'],
+       'description':description,'image':image,'source':Path(filename).stem})
    return
   try:
    value=json.loads(content.decode('utf-8-sig'))
