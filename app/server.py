@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.19.9'
+APP_VERSION='0.20.0'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -792,7 +792,10 @@ class Handler(BaseHTTPRequestHandler):
     personal=c.execute('SELECT r.id,r.body,u.name AS owner FROM personal_recipes r JOIN users u ON u.id=r.owner_id WHERE r.owner_id=? ORDER BY r.created DESC',(u['user_id'],)).fetchall()
    rows=[dict(json.loads(r['body']),id=r['id'],owner=r['owner'],visibility='household') for r in shared]+[dict(json.loads(r['body']),id=r['id'],owner=r['owner'],visibility='personal') for r in personal]
    providers=recipe_sources_for_attribution()
-   for recipe in rows:
+   for recipe,record in zip(rows,shared+personal):
+    if recipe['owner']==u['name'] or (recipe['visibility']=='household' and u['home_role']=='admin' and not recipe.get('guided')):
+     recipe['can_edit']=True
+     recipe['edit_revision']=kitchen.revision(record['body'])
     attribution=recipe_attribution(recipe,providers)
     if attribution:recipe['attribution']=attribution
    return self.send(200,{'recipes':rows})
@@ -910,14 +913,18 @@ class Handler(BaseHTTPRequestHandler):
   if m and self.command=='PUT':
    d=self.body();node={'@type':'Recipe','name':d.get('name',''),'recipeIngredient':d.get('ingredients',[]),'recipeInstructions':d.get('instructions',[]),'description':d.get('description',''),'prepTime':d.get('prepTime',''),'cookTime':d.get('cookTime',''),'totalTime':d.get('totalTime',''),'recipeYield':d.get('yield',''),'recipeCategory':d.get('category',''),'recipeCuisine':d.get('cuisine',''),'keywords':d.get('keywords',''),'author':d.get('author',''),'image':d.get('image',''),'url':d.get('source_url',''),'nutrition':d.get('nutrition',{})};recipe=recipe_from_data(node,d.get('source_url',''))
    if not recipe:raise Problem(400,'A recipe title is required before saving.')
-   recipe['source']=str(d.get('source') or recipe.get('source') or 'Recipe import')[:120]
    with db() as c:
-    table='personal_recipes';row=c.execute('SELECT owner_id,body FROM personal_recipes WHERE id=? AND home_id=?',(m.group(1),u['home_id'])).fetchone()
+    c.execute('BEGIN IMMEDIATE')
+    table='personal_recipes';row=c.execute('SELECT owner_id,body FROM personal_recipes WHERE id=? AND owner_id=?',(m.group(1),u['user_id'])).fetchone()
     if not row:table='recipes';row=c.execute('SELECT owner_id,body FROM recipes WHERE id=? AND home_id=?',(m.group(1),u['home_id'])).fetchone()
     if not row:raise Problem(404,'Recipe not found.')
     if row['owner_id']!=u['user_id'] and u['home_role']!='admin':raise Problem(403,'Only the recipe owner or household admin can edit it.')
-    if json.loads(row['body']).get('guided'):raise Problem(409,'Use the guided recipe editor to preserve ingredient links and step photos.')
-    recipe['source_provider']=json.loads(row['body']).get('source_provider','other')
+    old=json.loads(row['body'])
+    if old.get('guided'):raise Problem(409,'Use the guided recipe editor to preserve ingredient links and step photos.')
+    if d.get('revision') is not None and d['revision']!=kitchen.revision(row['body']):raise Problem(409,'This recipe changed. Reopen it before saving.')
+    if not recipe['ingredients'] or not recipe['instructions']:raise Problem(400,'Add ingredients and cooking directions before saving.')
+    edited_fields=('name','ingredients','instructions','description','prepTime','cookTime','totalTime','yield','category','cuisine','keywords','author','nutrition')
+    recipe={**old,**{k:recipe[k] for k in edited_fields if k in d or k=='name'}}
     c.execute(f'UPDATE {table} SET body=? WHERE id=?',(json.dumps(recipe,ensure_ascii=False),m.group(1)))
    return self.send(200,{'recipe':dict(recipe,id=m.group(1),visibility='personal' if table=='personal_recipes' else 'household')})
   if m and self.command=='DELETE':

@@ -1,6 +1,7 @@
 """Guided recipes, verified ingredient references, personal plans and purchase confirmation."""
 import datetime,hashlib,json,math,re,secrets,time,types
 from fractions import Fraction
+import grocery_prices
 from pathlib import Path
 from urllib.parse import quote
 
@@ -156,6 +157,21 @@ def stock_for(p,stock):
  if p.get('barcode'):return [i for i in stock if i.get('barcode','').lstrip('0')==p['barcode'].lstrip('0')]
  return [i for i in stock if _api.norm(i['name'])==_api.norm(p['name'])]
 
+def legacy_ingredient(line):
+ # Keep unmeasured or ambiguous text for review. Only split known units.
+ fractions=str.maketrans({'½':' 1/2','¼':' 1/4','¾':' 3/4','⅓':' 1/3','⅔':' 2/3','⅛':' 1/8'})
+ normalized=line.translate(fractions).strip()
+ match=re.fullmatch(r'(\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)\s+([A-Za-z]+)\.?\s+(.+)',normalized)
+ name=line;amount=None;measure='each'
+ if match:
+  candidate=ALIASES.get(match[2].lower(),match[2].lower())
+  if candidate in UNITS and not re.match(r'^(?:to|or)\b|^\d',match[3],re.I):
+   try:
+    parsed=sum(float(Fraction(part)) for part in match[1].split())
+    if 0<parsed<=1000000:name=match[3].split(',',1)[0];amount=parsed;measure=candidate
+   except (ValueError,ZeroDivisionError,OverflowError):pass
+ return {'product':{'name':name,'ref':'legacy:'+hashlib.sha256(name.encode()).hexdigest()[:20]},'amount':amount,'unit':measure}
+
 def requirements(u,ids,c,snapshots=None):
  if not isinstance(ids,list) or not 1<=len(ids)<=60 or any(not isinstance(x,str) for x in ids):fail('Choose between 1 and 60 planned meals.')
  needed={};plans=[];stock=pantry(u,c)
@@ -166,7 +182,7 @@ def requirements(u,ids,c,snapshots=None):
    plan=json.loads(row['body'])
   else:plan=snapshots[identifier]
   plans.append(dict(plan,id=identifier));r=plan['recipe'];scale=plan['servings']/plan['base_servings']
-  entries=r.get('ingredient_lines') or [{'product':{'name':x,'ref':'legacy:'+hashlib.sha256(x.encode()).hexdigest()[:20]},'amount':None,'unit':'each'} for x in r.get('ingredients',[])]
+  entries=r.get('ingredient_lines') or [legacy_ingredient(x) for x in r.get('ingredients',[]) if isinstance(x,str) and x.strip()]
   for entry in entries:
    p=entry['product'];measure=entry['unit'];amount=entry['amount'];family,factor=UNITS[measure];group=(key(p),family if amount is not None else 'unknown')
    if group not in needed:needed[group]={'product':p,'unit':{'mass':'g','volume':'ml'}.get(family,measure),'required':0 if amount is not None else None,'recipes':[],'plan_ids':[]}
@@ -187,6 +203,25 @@ def requirements(u,ids,c,snapshots=None):
   if line['required'] is not None:line['required']=round(line['required'],5)
  digest=hashlib.sha256(json.dumps(sorted([(p['id'],p) for p in plans],key=lambda x:x[0]),sort_keys=True).encode()).hexdigest()
  return {'ingredients':list(needed.values()),'digest':digest,'plans':plans,'note':'Exact product/name and compatible units only. US cup, tablespoon and teaspoon measures. Package contents and weight-to-volume conversions require review. Planning does not consume inventory.'}
+
+def add_recipe_requirements(u,c,lid,additions):
+ snapshots={r['plan_id']:json.loads(r['body']) for r in c.execute('SELECT * FROM grocery_plan_sources WHERE list_id=?',(lid,))}
+ snapshots.update(additions)
+ if len(snapshots)>60:fail('Use up to 60 planned meals per shopping list.')
+ result=requirements(u,list(snapshots),c,snapshots)
+ if c.execute('SELECT 1 FROM grocery_generations WHERE list_id=? AND digest=?',(lid,result['digest'])).fetchone():return {'added':0,'already_added':True}
+ # Recompute all associated meals together, so separate batches cannot reuse stock.
+ for row in c.execute('SELECT * FROM grocery_lines WHERE list_id=?',(lid,)).fetchall():
+  prior=json.loads(row['body'])
+  if prior.get('plan_ids') and prior.get('state')=='basket':fail('Finish checkout or return planned items to Needed before adding more meals to this list.',409)
+  if prior.get('state')=='needed' and prior.get('plan_ids'):c.execute('DELETE FROM grocery_lines WHERE id=?',(row['id'],))
+ added=0
+ for line in result['ingredients']:
+  if line['needed']==0 and not line['review']:continue
+  line.update(state='needed',quantity=line['needed'] if line['needed'] else 1,notes='Check amount and package size' if line['review'] else '')
+  c.execute('INSERT INTO grocery_lines VALUES(?,?,?,?)',(secrets.token_hex(12),lid,json.dumps(line),time.time()));added+=1
+ for pid,body in snapshots.items():c.execute('INSERT INTO grocery_plan_sources VALUES(?,?,?) ON CONFLICT(list_id,plan_id) DO UPDATE SET body=excluded.body',(lid,pid,json.dumps(body)))
+ c.execute('INSERT INTO grocery_generations VALUES(?,?)',(lid,result['digest']));return {'added':added}
 
 def owned_list(c,u,lid):
  row=c.execute('SELECT * FROM grocery_lists WHERE id=? AND user_id=?',(lid,u['user_id'])).fetchone()
@@ -233,6 +268,47 @@ def handle(h,u,path,q):
  if tail=='requirements' and method=='POST':
   with _api.db() as c:result=requirements(u,h.body().get('plan_ids'),c)
   h.send(200,result);return True
+ if tail=='grocery-stores' and method=='POST':
+  zip_code=h.body().get('zip','')
+  if not isinstance(zip_code,str) or not re.fullmatch(r'[0-9]{5}',zip_code):fail('Enter a five-digit US ZIP code.')
+  _api.limit('grocery-stores:'+u['user_id'],10,300)
+  h.send(200,grocery_prices.nearby(zip_code));return True
+ if tail=='grocery-quote' and method=='POST':
+  d=h.body();lid=d.get('list_id','');store=d.get('store_id','')
+  if not isinstance(lid,str) or not re.fullmatch(r'[a-f0-9]{24}',lid):fail('Choose a shopping list.')
+  if not isinstance(store,str) or not re.fullmatch(r'kroger:[0-9]{4,12}',store):fail('Choose a store with automatic pricing.')
+  if not grocery_prices.kroger_enabled():fail('Automatic grocery pricing is not configured.',503)
+  _api.limit('grocery-quotes:'+u['user_id'],12,300)
+  with _api.db() as c:
+   owned_list(c,u,lid)
+   rows=c.execute('SELECT * FROM grocery_lines WHERE list_id=? ORDER BY updated,id',(lid,)).fetchall()
+  h.send(200,grocery_prices.quote(store.split(':')[1],[line_data(row) for row in rows if json.loads(row['body']).get('state')!='purchased']));return True
+ if tail=='recipe-list' and method=='POST':
+  d=h.body()
+  lid=d.get('list_id','');entry=d.get('entry_id','')
+  if not isinstance(entry,str) or not re.fullmatch(r'[a-f0-9]{24}',entry):fail('Reopen the recipe to add it to your list.')
+  if not isinstance(lid,str) or (lid and not re.fullmatch(r'[a-f0-9]{24}',lid)):fail('Choose a shopping list.')
+  with _api.db() as c:
+   c.execute('BEGIN IMMEDIATE')
+   if lid:owned_list(c,u,lid)
+   else:
+    name=text(d.get('list_name'),'shopping list name',100)
+    lid=entry
+    existing=c.execute('SELECT user_id FROM grocery_lists WHERE id=?',(lid,)).fetchone()
+    if existing:owned_list(c,u,lid)
+    else:
+     if c.execute('SELECT count(*) FROM grocery_lists WHERE user_id=?',(u['user_id'],)).fetchone()[0]>=100:fail('Keep up to 100 shopping lists.',409)
+     c.execute('INSERT INTO grocery_lists VALUES(?,?,?,?)',(lid,u['user_id'],name,time.time()))
+   previous=c.execute('SELECT 1 FROM grocery_plan_sources WHERE list_id=? AND plan_id=?',(lid,entry)).fetchone()
+   if previous:result={'added':0,'already_added':True}
+   else:
+    rid=text(d.get('recipe_id'),'recipe identifier',100)
+    _,_,recipe=get_recipe(c,u,rid)
+    match=re.search(r'\d+(?:\.\d+)?',str(recipe.get('yield','')))
+    base=number(recipe.get('servings') or (match[0] if match else d.get('base_servings',2)),'original servings',1000)
+    servings=number(d.get('servings',base),'servings',1000)
+    result=add_recipe_requirements(u,c,lid,{entry:{'recipe_id':rid,'recipe':recipe,'servings':servings,'base_servings':base}})
+  h.send(200,dict(result,list_id=lid));return True
  if tail=='lists' and method=='GET':
   with _api.db() as c:rows=c.execute('SELECT * FROM grocery_lists WHERE user_id=? ORDER BY created DESC',(u['user_id'],)).fetchall()
   h.send(200,{'lists':[dict(r) for r in rows]});return True
@@ -249,26 +325,11 @@ def handle(h,u,path,q):
    if method!='GET':c.execute('BEGIN IMMEDIATE')
    listing=owned_list(c,u,lid)
    if not action and method=='GET':
-    rows=c.execute('SELECT * FROM grocery_lines WHERE list_id=? ORDER BY updated,id',(lid,)).fetchall();h.send(200,{'list':dict(listing),'lines':[line_data(r) for r in rows]});return True
+    rows=c.execute('SELECT * FROM grocery_lines WHERE list_id=? ORDER BY updated,id',(lid,)).fetchall();sources=[json.loads(r['body']) for r in c.execute('SELECT body FROM grocery_plan_sources WHERE list_id=? ORDER BY rowid',(lid,))];h.send(200,{'list':dict(listing),'lines':[line_data(r) for r in rows],'recipes':[{'name':entry['recipe']['name'],'servings':entry['servings']} for entry in sources]});return True
    if action=='from-plans' and method=='POST':
     selected=requirements(u,h.body().get('plan_ids'),c)
-    snapshots={r['plan_id']:json.loads(r['body']) for r in c.execute('SELECT * FROM grocery_plan_sources WHERE list_id=?',(lid,))}
-    snapshots.update({p['id']:{k:v for k,v in p.items() if k!='id'} for p in selected['plans']})
-    if len(snapshots)>60:fail('Use up to 60 planned meals per shopping list.')
-    result=requirements(u,list(snapshots),c,snapshots)
-    if c.execute('SELECT 1 FROM grocery_generations WHERE list_id=? AND digest=?',(lid,result['digest'])).fetchone():h.send(200,{'added':0,'already_added':True});return True
-    # Recompute all associated meals together, so separate batches cannot reuse stock.
-    for row in c.execute('SELECT * FROM grocery_lines WHERE list_id=?',(lid,)).fetchall():
-     prior=json.loads(row['body'])
-     if prior.get('plan_ids') and prior.get('state')=='basket':fail('Finish checkout or return planned items to Needed before adding more meals to this list.',409)
-     if prior.get('state')=='needed' and prior.get('plan_ids'):c.execute('DELETE FROM grocery_lines WHERE id=?',(row['id'],))
-    added=0
-    for line in result['ingredients']:
-     if line['needed']==0 and not line['review']:continue
-     line.update(state='needed',quantity=line['needed'] if line['needed'] else 1,notes='Check amount and package size' if line['review'] else '')
-     c.execute('INSERT INTO grocery_lines VALUES(?,?,?,?)',(secrets.token_hex(12),lid,json.dumps(line),time.time()));added+=1
-    for pid,body in snapshots.items():c.execute('INSERT INTO grocery_plan_sources VALUES(?,?,?) ON CONFLICT(list_id,plan_id) DO UPDATE SET body=excluded.body',(lid,pid,json.dumps(body)))
-    c.execute('INSERT INTO grocery_generations VALUES(?,?)',(lid,result['digest']));h.send(200,{'added':added});return True
+    additions={p['id']:{k:v for k,v in p.items() if k!='id'} for p in selected['plans']}
+    h.send(200,add_recipe_requirements(u,c,lid,additions));return True
    if action=='lines' and method=='POST':
     d=h.body();p=resolve(d.get('ref'),u,c);line={'product':p,'quantity':number(d.get('quantity',1),'shopping quantity'),'unit':unit(d.get('unit','each')),'state':'needed','notes':text(d.get('notes',''),'shopping note',500,False)}
     identifier=secrets.token_hex(12);c.execute('INSERT INTO grocery_lines VALUES(?,?,?,?)',(identifier,lid,json.dumps(line),time.time()));h.send(201,{'id':identifier});return True

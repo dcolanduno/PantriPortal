@@ -29,7 +29,7 @@
   $('.hero h2').textContent=kitchen?'Good food starts with what you have.':'A well-stocked home, without the guesswork.';
   $('.hero p').textContent=kitchen?'Know what’s in your pantry, fridge and freezer. Find something good to make.':'Keep supplies, clothes, tools, hardware, medicines, and other belongings organized.';
   $('.side-note').textContent=kitchen?'Less waste. More meals. Keep food visible and make dinner easier.':'Find it before you buy it. Keep everyday supplies organized throughout your home.';
-  $('[data-page="recipes"]').hidden=!kitchen;recipePanel.hidden=!kitchen;
+  recipePanel.hidden=!kitchen;
   const stats=$$('.stats .stat');stats[0].querySelector('.stat-foot').textContent=kitchen?'Food & drink only':'Household items only';
   stats[2].querySelector('.stat-foot').textContent=kitchen?'Pantry to freezer':'Every room, closet and workbench';
   stats[3].querySelector('.stat-label').textContent=kitchen?'Recipes to try':'Running low';

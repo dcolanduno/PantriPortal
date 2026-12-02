@@ -43,3 +43,7 @@ dialog{border:1px solid #dce6d5;border-radius:18px;padding:24px;max-width:620px;
 .recipe-source-options button { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; color: var(--ink); background: white; }
 .recipe-source-options button[aria-pressed=true], .recipe-source-options button:hover { background: var(--mint); }
 .recipe-source-options img { object-fit: contain; }
+#recipe-sort-label { max-width: 17rem; margin-bottom: 12px; }
+.grocery-store-card { padding: 12px; border: 1px solid var(--line); border-radius: 12px; margin: 8px 0; }
+.grocery-store-icon { width: 32px; height: 32px; object-fit: contain; }
+.grocery-price-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(7em, 11em); gap: 8px; align-items: center; margin: 8px 0; }

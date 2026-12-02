@@ -101,3 +101,7 @@ Initialization adds `pending_signup_profiles` without changing prior pending lin
 ## Recipe service picker and archive import (0.19.1)
 
 Signup and account settings use a searchable service picker. The single-request archive import accepts up to 1,500 recipes within existing file and expansion limits, saves privately by default, and records identical uploads so a retry cannot create duplicates. The legacy parse and JSON import routes remain available. This release requires no database schema changes.
+
+## Grocery store comparison
+
+Nearby US grocery locations use the USDA SNAP Retailer Locator and ZIP centroids via Zippopotam.us. The shopping list supports comparing prices entered by the shopper. Optional automatic shelf prices require `PANTRY_KROGER_CLIENT_ID` and `PANTRY_KROGER_CLIENT_SECRET` in the private `pantry-app` service environment for a Kroger developer app with Products and Locations access. Restart the service after configuration. The app looks up exact barcodes at the chosen Kroger-family location and prices countable packages. Store totals are ranked only when every remaining item has a price. Keep the client credentials out of Git, backups shared with developers and release artifacts.

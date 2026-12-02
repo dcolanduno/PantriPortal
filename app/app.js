@@ -88,10 +88,13 @@ function filterRecipes(prefix,rows){
 }
 function renderRecipeList(){
  const rows=filterRecipes('recipe-filter',matchedRecipes(false));
+ const sort=$('#recipe-sort').value;
+ if(sort!=='stock')rows.sort((a,b)=>a.name.localeCompare(b.name)*(sort==='name-desc'?-1:1));
  $('#recipe-list').innerHTML=rows.map(recipeCard).join('')||'<p class="empty">No recipes match your search and source filters.</p>';
 }
 $('#recipe-filter-controls').innerHTML=recipeFilterControls('recipe-filter');
 mountRecipeFilters('recipe-filter',renderRecipeList);
+$('#recipe-sort').addEventListener('change',renderRecipeList);
 function render(){
 const scoped=modeItems();
 const units=scoped.reduce((s,i)=>s+Number(i.qty||0),0), locs=new Set(scoped.map(i=>i.location)).size;

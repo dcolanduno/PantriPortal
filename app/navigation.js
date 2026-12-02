@@ -4,7 +4,7 @@
  const home=nav.querySelector('[data-page="dashboard"]');home.textContent='⌂ Home';
  function dropdown(id,label){const d=document.createElement('details');d.className='nav-dropdown';d.id=id;d.innerHTML=`<summary aria-controls="${id}-panel" aria-expanded="false">${label}<span aria-hidden="true">⌄</span></summary><div class="nav-panel" id="${id}-panel"></div>`;return d}
  const organize=dropdown('organize-menu','Organize'),account=dropdown('account-menu','Account');
- for(const page of ['inventory','recipes','locations','medicine'])organize.lastElementChild.append(nav.querySelector('[data-page="'+page+'"]'));
+ for(const page of ['inventory','locations','medicine'])organize.lastElementChild.append(nav.querySelector('[data-page="'+page+'"]'));
  account.classList.add('nav-account');
  for(const id of ['my-dashboard-nav','household-nav','admin-nav'])account.lastElementChild.append(document.getElementById(id));
  const entry=document.createElement('div');
@@ -19,7 +19,10 @@
  logout.hidden=true;
  logout.onclick=()=>bridge.logout();
  account.lastElementChild.append(logout);
- nav.append(organize,document.getElementById('kitchen-nav'),entry,account);
+ const recipeLink=nav.querySelector('[data-page=recipes]');
+ recipeLink.textContent='Recipes';
+ recipeLink.onclick=()=>{if(activeMode==='home')$('.mode-switch [data-mode=kitchen]').click();goto('recipes')};
+ nav.append(organize,document.getElementById('kitchen-nav'),recipeLink,entry,account);
  function close(except){for(const menu of [organize,account])if(menu!==except)menu.open=false}
  function sync(){
   const u=bridge.current(),admin=document.getElementById('admin-nav');
@@ -35,7 +38,7 @@
   }
   const current=document.querySelector('.section.active')?.id;
   for(const b of nav.querySelectorAll('button')){
-   const selected=!b.hidden&&(b.dataset.page===current||(b.id==='admin-nav'&&['admin','admin-center'].includes(current)));
+   const selected=!b.hidden&&(b.dataset.page===(current==='recipe-detail'?'recipes':current)||(b.id==='admin-nav'&&['admin','admin-center'].includes(current)));
    if(selected)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
   }
  }

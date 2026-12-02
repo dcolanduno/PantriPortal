@@ -59,7 +59,45 @@ class KitchenTests(unittest.TestCase):
  def test_existing_suggestions_and_imports_can_be_planned_with_review(self):
   p=self.plan('builtin-cheesy-spinach-omelet');d=self.api('requirements','POST',{'plan_ids':[p]});self.assertTrue(all(i['review'] and i['needed'] is None for i in d['ingredients']))
   imported=self.call(self.a,'/api/recipes/import','POST',{'recipes':[{'name':'Old recipe','ingredients':['1 cup flour'],'instructions':['Mix.'],'yield':'2 servings'}]},self.ua['csrf'],201)['recipes'][0]
-  p=self.plan(imported['id']);self.assertTrue(self.api('requirements','POST',{'plan_ids':[p]})['ingredients'][0]['review'])
+  p=self.plan(imported['id']);line=self.api('requirements','POST',{'plan_ids':[p]})['ingredients'][0];self.assertEqual(line['unit'],'ml');self.assertAlmostEqual(line['needed'],236.58824);self.assertFalse(line['review'])
+ def test_add_recipes_directly_to_a_private_shopping_list(self):
+  recipe=self.recipe()['recipe']
+  payload={'entry_id':secrets.token_hex(12),'recipe_id':recipe['id'],'list_name':'Weekend meals','servings':2}
+  lid=self.api('recipe-list','POST',payload)['list_id']
+  self.assertTrue(self.api('recipe-list','POST',payload)['already_added'])
+  self.api('recipe-list','POST',dict(payload,list_id=lid,entry_id=secrets.token_hex(12),servings=4))
+  saved=self.api('lists/'+lid)
+  self.assertEqual(saved['lines'][0]['quantity'],10)
+  self.assertEqual([recipe['servings'] for recipe in saved['recipes']],[2,4])
+  self.assertEqual(self.api('plans')['plans'],[])
+  self.call(self.b,'/api/kitchen/recipe-list','POST',dict(payload,list_id=lid,entry_id=secrets.token_hex(12)),self.ub['csrf'],404)
+  self.assertEqual(self.call(self.b,'/api/kitchen/lists')['lists'],[])
+ def test_plain_recipe_edit_preserves_source_and_rejects_stale_request(self):
+  imported=self.call(self.a,'/api/recipes/import','POST',{'provider':'marthastewart','visibility':'personal',
+   'recipes':[{'name':'Fixture','ingredients':['1 cup flour'],'instructions':['Mix.']}]},self.ua['csrf'],201)['recipes'][0]
+  recipe=self.call(self.a,'/api/recipes')['recipes'][0]
+  self.assertTrue(recipe['can_edit'])
+  changes={'name':'Edited fixture','ingredients':['2 cups flour'],'instructions':['Bake.'],'revision':recipe['edit_revision']}
+  path='/api/recipes/'+imported['id']
+  self.call(self.a,path,'PUT',changes,self.ua['csrf'])
+  self.call(self.a,path,'PUT',changes,self.ua['csrf'],409)
+  self.call(self.b,path,'PUT',changes,self.ub['csrf'],404)
+  saved=self.call(self.a,'/api/recipes')['recipes'][0]
+  self.assertEqual(saved['name'],'Edited fixture')
+  self.assertEqual(saved['attribution']['name'],'Martha Stewart')
+ def test_grocery_quote_prices_only_exact_matches_on_owned_list(self):
+  lid=self.shopping()
+  with server.db() as c:
+   for lid_line,barcode,unit in [('priced','012345678901','each'),('weight','012345678901','g'),('generic','','each')]:
+    c.execute('INSERT INTO grocery_lines VALUES(?,?,?,?)',(lid_line,lid,json.dumps({
+     'state':'needed','product':{'barcode':barcode},'unit':unit,'quantity':2}),0))
+  with patch('grocery_prices.kroger_enabled',return_value=True),patch('grocery_prices.exact_price',return_value=319):
+   self.assertEqual(self.api('grocery-quote','POST',{'list_id':lid,'store_id':'kroger:12345'})['prices'],{'priced':638})
+   self.call(self.b,'/api/kitchen/grocery-quote','POST',{'list_id':lid,'store_id':'kroger:12345'},self.ub['csrf'],404)
+  self.api('grocery-stores','POST',{'zip':'no'},400)
+  with patch('grocery_prices.nearby',return_value={'stores':[]}) as nearby:
+   self.api('grocery-stores','POST',{'zip':'45202'})
+   nearby.assert_called_once_with('45202')
  def test_grocery_generation_is_repeat_safe_and_lists_are_private(self):
   r=self.recipe()['recipe'];p=self.plan(r['id']);lid=self.shopping()
   self.assertEqual(self.api('lists/'+lid+'/from-plans','POST',{'plan_ids':[p]})['added'],1)
