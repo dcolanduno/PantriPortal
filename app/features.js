@@ -332,7 +332,10 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
   const name=provider?.id&&provider.id!=='other'?provider.name:'your recipe service';
   const archive=provider&&recipeExportGuide[provider.id];
   let title,description;
-  if(method==='file'){
+  if(method==='bulk'){
+   title='Copy the links you want to import';
+   description='Use links to individual public recipes. For a list from several sites, choose Other service or website.';
+  }else if(method==='file'){
    if(savedRecipePage){
     title='Save the recipe page as HTML';
     description='Open the recipe in your browser. Choose Save Page As in the browser menu, select Webpage, HTML only, and save the .html file.';
@@ -356,9 +359,9 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
    provider?.url?`<a href="${esc(provider.url)}" target="_blank" rel="noopener">Open ${esc(provider.name)} ↗</a>`:'',
    help?`<a href="${esc(help)}" target="_blank" rel="noopener">Official instructions ↗</a>`:''
   ].join('');
-  $('#recipe-guide-return').textContent=method==='file'?'Upload the saved file':method==='paste'?'Paste and save the recipe':'Paste and import the link';
-  $('#recipe-guide-return-text').textContent=method==='file'?'Return to this tab and choose the downloaded file.':method==='paste'?'Enter the title, ingredients, a blank line, then the cooking steps.':'Return to this tab and paste the recipe address.';
-  for(const choice of ['file','link','paste']){
+  $('#recipe-guide-return').textContent=method==='bulk'?'Paste your list of recipe links':method==='file'?'Upload the saved file':method==='paste'?'Paste and save the recipe':'Paste and import the link';
+  $('#recipe-guide-return-text').textContent=method==='bulk'?'Paste one link per line, up to 30. Each link gets its own result.':method==='file'?'Return to this tab and choose the downloaded file.':method==='paste'?'Enter the title, ingredients, a blank line, then the cooking steps.':'Return to this tab and paste the recipe address.';
+  for(const choice of ['file','link','bulk','paste']){
    $(`#recipe-guide-${choice}`).hidden=choice!==method;
    $(`[data-recipe-method="${choice}"]`).setAttribute('aria-pressed',String(choice===method));
   }
@@ -402,6 +405,73 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
  $('#location-form').onsubmit=async e=>{e.preventDefault();if(!ensureAccount())return;const b=e.target.querySelector('[type=submit]'),status=$('#location-status');busy(b,true);status.textContent='';try{await api('locations','POST',{name:$('#location-name').value.trim(),mode:$('#location-mode').value});$('#location-name').value='';await loadLocations();toast('Storage location added for your household.')}catch(err){showError('#location-status',err)}finally{busy(b,false)}};
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-remove-location]');if(!b)return;busy(b,true);const query=new URLSearchParams({mode:b.dataset.removeLocation,name:b.dataset.locationName});try{await api('locations?'+query,'DELETE');await loadLocations();toast('Storage location removed.')}catch(err){showError('#location-status',err);await loadLocations()}finally{busy(b,false)}});
  $('#refresh-recipes').onclick=async()=>{await loadRecipes();toast('Recipe matches refreshed from your household stock.')};
+ function normalizeRecipeURL(value){
+  const url=new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value)?value:'https://'+value);
+  if(url.protocol==='http:')url.protocol='https:';
+  if(url.protocol!=='https:'||url.username||url.password||!url.hostname.includes('.'))throw new Error();
+  url.hash='';
+  if(url.href.length>1500)throw new Error();
+  return url;
+ }
+ let stopBulkImport=false;
+ $('#recipe-bulk-stop').onclick=()=>{
+  stopBulkImport=true;
+  $('#recipe-bulk-stop').disabled=true;
+  $('#recipe-import-status').textContent='Stopping after the current link…';
+ };
+ $('#recipe-guide-bulk').onsubmit=async event=>{
+  event.preventDefault();
+  if(!ensureAccount())return;
+  const button=$('#recipe-bulk-submit'),stop=$('#recipe-bulk-stop'),input=$('#recipe-bulk-urls');
+  const status=$('#recipe-import-status'),results=$('#recipe-bulk-results');
+  if(button.disabled)return;
+  const entries=input.value.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  results.replaceChildren();results.hidden=true;$('#recipe-import-library').hidden=true;
+  if(!entries.length||entries.length>30){status.textContent='Paste between 1 and 30 recipe links, one per line.';input.focus();return}
+  const provider=$('#recipe-provider').value,visibility=$('#recipe-share-home').checked?'household':'personal';
+  const seen=new Set(),blocked=new Set(),failed=[];
+  let added=0,skipped=0,processed=0;
+  stopBulkImport=false;busy(button,true);busy(input,true);stop.hidden=false;stop.disabled=false;
+  for(const control of $$('[data-recipe-method], #recipe-provider, #recipe-share-home'))busy(control,true);
+  try{
+   for(const value of entries){
+    if(stopBulkImport||leavingAccount)break;
+    processed++;
+    status.textContent=`Processing link ${processed} of ${entries.length}…`;
+    let url,message;
+    try{url=normalizeRecipeURL(value)}
+    catch{message='Invalid recipe link.';failed.push(value)}
+    if(url){
+     if(seen.has(url.href)){message='Repeated in this list.';skipped++}
+     else if(blocked.has(url.hostname)){message='Skipped because this site blocked an earlier link.';failed.push(url.href)}
+     else{
+      seen.add(url.href);
+      try{
+       const result=await api('recipes/import-url','POST',{url:url.href,provider,visibility,skip_existing:true});
+       if(result.duplicate){message= 'Already in your library.';skipped++}
+       else{message='Saved '+result.recipe.name+'.';added++}
+      }catch(error){
+       if(error.code==='PP-RECIPE-BLOCKED')blocked.add(url.hostname);
+       message=error.message;failed.push(url.href);
+      }
+     }
+    }
+    const row=document.createElement('li');
+    const label=document.createElement('strong');
+    label.textContent=url?.href||value;row.append(label,document.createTextNode(message));
+    results.append(row);results.hidden=false;
+   }
+   if(leavingAccount)return;
+   input.value=[...failed,...entries.slice(processed)].join('\n');
+   if(added){await loadRecipes();await loadSources()}
+   $('#recipe-import-library').hidden=!(added||skipped);
+   const remaining=entries.length-processed;
+   status.textContent=`${added} saved. ${skipped} already present or repeated. ${failed.length} failed.`+(remaining?` ${remaining} left unprocessed.`:'');
+  }finally{
+   busy(button,false);busy(input,false);stop.hidden=true;
+   for(const control of $$('[data-recipe-method], #recipe-provider, #recipe-share-home'))busy(control,false);
+  }
+ };
  $('#recipe-guide-link').onsubmit=async event=>{
   event.preventDefault();
   if(!ensureAccount())return;
@@ -409,10 +479,7 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
   const value=input.value.trim();
   if(!value){status.textContent='Paste a public recipe link first.';input.focus();return}
   let url;
-  try{
-   url=new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value)?value:'https://'+value);
-   if(url.protocol==='http:')url.protocol='https:';
-   if(url.protocol!=='https:'||url.username||url.password||!url.hostname.includes('.'))throw new Error();
+  try{url=normalizeRecipeURL(value)
   }catch{
    status.textContent='Enter the address of an individual public recipe page.';
    input.focus();return;

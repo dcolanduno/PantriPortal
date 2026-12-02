@@ -42,6 +42,7 @@ button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:12
  <div class="recipe-guide-methods" role="group" aria-label="Import method">
   <button class="secondary" type="button" data-recipe-method="file">Upload a file</button>
   <button class="secondary" type="button" data-recipe-method="link">Import a link</button>
+  <button class="secondary" type="button" data-recipe-method="bulk">Import multiple links</button>
   <button class="secondary" type="button" data-recipe-method="paste">Paste a recipe</button>
  </div>
  <ol class="recipe-guide-steps">
@@ -55,6 +56,11 @@ button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:12
    </div>
    <form id="recipe-guide-link" class="recipe-import-row" novalidate>
     <input id="recipe-url" type="url" placeholder="https://…" aria-label="Public recipe page URL"><button class="primary" id="recipe-import-url" type="submit">Import link</button>
+   </form>
+   <form id="recipe-guide-bulk" class="recipe-bulk-form" hidden>
+    <label class="form-field">Recipe links, one per line<textarea id="recipe-bulk-urls" rows="6" maxlength="46000" spellcheck="false" placeholder="https://example.com/first-recipe&#10;https://example.org/second-recipe"></textarea></label>
+    <div class="recipe-guide-methods"><button class="primary" id="recipe-bulk-submit" type="submit">Import recipe links</button><button class="secondary" id="recipe-bulk-stop" type="button" hidden>Stop after current link</button></div>
+    <ol id="recipe-bulk-results" class="recipe-bulk-results" aria-label="Recipe import results" hidden></ol>
    </form>
    <div id="recipe-guide-paste" class="recipe-paste">
     <textarea id="recipe-paste-text" rows="7" aria-label="Recipe text" placeholder="Recipe title&#10;1 cup flour&#10;2 eggs&#10;&#10;Mix ingredients.&#10;Bake until golden."></textarea>
@@ -86,4 +92,4 @@ button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:12
 <div class="modal-backdrop" id="scan-modal"><div class="modal"><div class="modal-head"><h2>Add with your phone</h2><button class="close" data-close>✕</button></div><div class="scan-options"><button class="scan-option" id="barcode-option"><div class="emoji">▥</div><strong>Scan a barcode</strong><span>Enter a UPC/EAN to look up product details.</span></button><button class="scan-option" id="photo-option"><div class="emoji">▧</div><strong>Identify from photo</strong><span>Choose a picture of the product or its label.</span></button></div><div class="notice" id="scan-notice">This first draft demonstrates the flow. Live barcode and image recognition need a backend integration and API credentials.</div><div id="scan-fields" style="margin-top:14px"></div></div></div>
 <div class="toast" id="toast"></div>
 <footer class="app-version" aria-label="Application version">PantriPortal · <span id="app-version">Checking version…</span></footer>
-<script src="/bootstrap.js?v=0.19.5" defer></script></body></html>
+<script src="/bootstrap.js?v=0.19.6" defer></script></body></html>

@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.19.5'
+APP_VERSION='0.19.6'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -761,9 +761,27 @@ class Handler(BaseHTTPRequestHandler):
    if not isinstance(url,str) or len(url)>1500:raise Problem(400,'Enter a recipe page URL.')
    if not isinstance(provider,str) or not re.fullmatch(r'[a-z0-9_-]{1,40}',provider) or visibility not in ('household','personal'):raise Problem(400,'Choose valid recipe source options.')
    ops.check_integration(provider,url)
-   recipe=import_recipe_url(url);recipe['source_provider']=provider;rid=secrets.token_hex(12)
+   skip_existing=d.get('skip_existing') is True
+   table='personal_recipes' if visibility=='personal' else 'recipes'
+   scope='owner_id' if visibility=='personal' else 'home_id'
+   scope_id=u['user_id'] if visibility=='personal' else u['home_id']
+   def existing(c,links):
+    return c.execute(f"SELECT 1 FROM {table} WHERE {scope}=? AND json_extract(body,'$.source_url') IN (?,?) LIMIT 1",
+                     (scope_id,*links)).fetchone()
+   if skip_existing:
+    with db() as c:
+     if existing(c,(url,url)):return self.send(200,{'duplicate':True})
+   recipe=import_recipe_url(url);rid=secrets.token_hex(12)
+   providers=recipe_sources_for_attribution()
+   if provider=='other':
+    source=recipe_attribution(recipe,providers)
+    provider=next((entry['id'] for entry in providers.values() if source and entry['name']==source['name']),'other')
+   ops.check_integration(provider,recipe['source_url'])
+   recipe['source_provider']=provider
    with db() as c:
-    table='personal_recipes' if visibility=='personal' else 'recipes'
+    if skip_existing:
+     c.execute('BEGIN IMMEDIATE')
+     if existing(c,(url,recipe['source_url'])):return self.send(200,{'duplicate':True})
     if table=='personal_recipes':c.execute('INSERT INTO personal_recipes VALUES(?,?,?,?,?)',(rid,u['home_id'],u['user_id'],json.dumps(recipe,ensure_ascii=False),time.time()))
     else:c.execute('INSERT INTO recipes(id,home_id,owner_id,body,created) VALUES(?,?,?,?,?)',(rid,u['home_id'],u['user_id'],json.dumps(recipe,ensure_ascii=False),time.time()))
     record_activity(c,u,None,'recipe_added',recipe['name'])

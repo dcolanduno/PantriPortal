@@ -24,7 +24,7 @@ class AppTests(unittest.TestCase):
   server.RATE.clear();self.a=client();self.b=client()
   self.ua=self.register(self.a);self.ub=self.register(self.b)
  def test_health_reports_the_running_version_and_build(self):
-  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.5','build':server.release_build()})
+  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.6','build':server.release_build()})
  def call(self,c,path,method='GET',data=None,csrf='',status=200,origin=None):
   req=urllib.request.Request(self.base+path,method=method,data=json.dumps(data).encode() if data is not None else None,headers={'Content-Type':'application/json','Origin':origin or self.base,'X-CSRF-Token':csrf})
   try:r=c.open(req,timeout=20)
@@ -246,6 +246,17 @@ class AppTests(unittest.TestCase):
     opener.return_value.open.side_effect=error
     result=self.call(self.a,'/api/recipes/import-url','POST',{'url':url,'provider':'marthastewart'},self.ua['csrf'],422)
    self.assertEqual(result['code'],'PP-RECIPE-BLOCKED')
+
+ def test_recipe_batch_link_deduplication_is_scoped_and_keeps_provenance(self):
+  url='https://www.allrecipes.com/recipe/fixture/'
+  recipe={'name':'Fixture soup','ingredients':['water'],'instructions':['Boil water.'],'source_url':url}
+  data={'url':url,'provider':'other','visibility':'personal','skip_existing':True}
+  with patch.object(server,'import_recipe_url',return_value=recipe.copy()) as importer:
+   first=self.call(self.a,'/api/recipes/import-url','POST',data,self.ua['csrf'],201)
+   self.assertEqual(first['recipe']['attribution']['name'],'Allrecipes')
+   self.assertTrue(self.call(self.a,'/api/recipes/import-url','POST',data,self.ua['csrf'])['duplicate'])
+   self.call(self.b,'/api/recipes/import-url','POST',data,self.ub['csrf'],201)
+   self.assertEqual(importer.call_count,2)
 
  def test_static_allowlist(self):
   self.assertEqual(client().open(self.base+'/').status,200)
