@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.19.4'
+APP_VERSION='0.19.5'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -527,6 +527,7 @@ def recipe_providers():
   {'id':'tasty','name':'Tasty','url':'https://tasty.co/','method':'Public recipe link or paste recipe details','note':'Import supported public recipe pages or paste recipe details.'},
   {'id':'recipekeeper','name':'Recipe Keeper','url':'https://recipekeeperonline.com/','method':'Use a public source link, share a recipe, or import JSON/CSV','note':'Export options depend on your Recipe Keeper version. PantriPortal does not sign into the service.'},
   {'id':'cookbook','name':'CookBook','url':'https://cookbookmanager.com/','help':'https://help.cookbookmanager.com/en/article/how-do-i-bulk-export-or-back-up-all-of-my-recipes-1o6k9my/','method':'Upload your CookBook-format ZIP export or paste recipe details','note':'Export from Settings → Backup / Export recipes → CookBook. PantriPortal imports recipe records from the ZIP; account cloud sync is not available.'},
+  {'id':'traderjoes','name':"Trader Joe's",'url':'https://www.traderjoes.com/home/recipes','method':'Paste recipe text or read a screenshot','note':'Open a recipe in the recipe collection and copy its title, Ingredients and Directions.'},
   {'id':'other','name':'Other service or website','url':'','method':'Public recipe link, JSON/CSV file, or paste recipe details','note':'Works with public pages that expose Schema.org recipe data and compatible JSON/CSV exports.'}
  ]
  return [dict(provider,bulk_export=provider['id'] in ('pepperplate','paprika','cookbook')) for provider in providers]

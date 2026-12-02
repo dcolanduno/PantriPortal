@@ -24,7 +24,7 @@ class AppTests(unittest.TestCase):
   server.RATE.clear();self.a=client();self.b=client()
   self.ua=self.register(self.a);self.ub=self.register(self.b)
  def test_health_reports_the_running_version_and_build(self):
-  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.4','build':server.release_build()})
+  self.assertEqual(self.call(self.a,'/api/health'),{'status':'ok','version':'0.19.5','build':server.release_build()})
  def call(self,c,path,method='GET',data=None,csrf='',status=200,origin=None):
   req=urllib.request.Request(self.base+path,method=method,data=json.dumps(data).encode() if data is not None else None,headers={'Content-Type':'application/json','Origin':origin or self.base,'X-CSRF-Token':csrf})
   try:r=c.open(req,timeout=20)
@@ -204,6 +204,12 @@ class AppTests(unittest.TestCase):
   rows={r['name']:r for r in self.call(self.a,'/api/recipes')['recipes']}
   self.assertEqual(rows['External stew']['attribution'],{'name':'Allrecipes','logo':'/web-assets/assets/recipe-source-allrecipes.png'})
   self.assertEqual(rows['Unknown soup']['attribution'],{'name':'recipes.example.net'})
+  imported=self.call(self.a,'/api/recipes/import','POST',{'provider':'traderjoes','visibility':'personal',
+   'recipes':[{'name':'Fixture dip','ingredients':['sour cream'],'instructions':['Stir.']}]},self.ua['csrf'],201)
+  labeled=next(r for r in self.call(self.a,'/api/recipes')['recipes'] if r['id']==imported['recipes'][0]['id'])
+  self.assertEqual(labeled['attribution']['name'],"Trader Joe's")
+  with self.a.open(self.base+labeled['attribution']['logo']) as logo:
+   self.assertEqual(logo.headers['Content-Type'],'image/png')
   self.assertIsNone(server.recipe_attribution({'source_provider':'created','source_url':recipes[0]['source_url']},server.recipe_sources_for_attribution()))
 
  def test_public_recipe_import_reads_nested_jsonld_and_microdata(self):

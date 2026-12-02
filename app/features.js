@@ -366,7 +366,7 @@ $('#photo-review').onclick=()=>{const missing=modeItems().find(i=>!i.image);if(!
  function chooseRecipeProvider(){
   savedRecipePage='';
   const provider=recipeProviders.find(p=>p.id===$('#recipe-provider').value);
-  updateRecipeGuide(provider?.bulk_export?'file':['anylist','copyme','recipekeeper'].includes(provider?.id)?'paste':'link');
+  updateRecipeGuide(provider?.bulk_export?'file':['anylist','copyme','recipekeeper','traderjoes'].includes(provider?.id)?'paste':'link');
   $('#recipe-import-status').textContent='';
   $('#recipe-import-library').hidden=true;
  }

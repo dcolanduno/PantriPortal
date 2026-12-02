@@ -22,3 +22,4 @@ Provider icons identify the origin of imported recipes. The marks belong to thei
 | tasteofhome | [tasteofhome mark](https://www.google.com/s2/favicons?domain=www.tasteofhome.com&sz=64) |
 | tasty | [tasty mark](https://tasty.co/static-assets/tasty-ui/_next/static/images/favicon-28da50f156ed9dd557d5a773675f8b38.ico) |
 | thekitchn | [thekitchn mark](https://www.thekitchn.com/favicon.ico) |
+| traderjoes | [Trader Joe’s site icon](https://www.google.com/s2/favicons?domain=www.traderjoes.com&sz=64) |
