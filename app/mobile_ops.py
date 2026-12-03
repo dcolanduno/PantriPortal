@@ -59,6 +59,8 @@ def delete_account(h, u, api, *, administrator=False):
         else:
             c.execute('DELETE FROM items WHERE user_id=?', (uid,))
             c.execute('DELETE FROM recipes WHERE home_id=?', (u['home_id'],))
+            for table in ('storage_boxes','storage_rooms','storage_types'):
+                c.execute('DELETE FROM '+table+' WHERE home_id=?', (u['home_id'],))
             c.execute('DELETE FROM home_locations WHERE home_id=?', (u['home_id'],))
             c.execute('DELETE FROM activity WHERE home_id=?', (u['home_id'],))
             c.execute('UPDATE homes SET name=?,join_code=? WHERE id=?', ('Deleted household', secrets.token_urlsafe(18), u['home_id']))
@@ -76,6 +78,7 @@ def delete_account(h, u, api, *, administrator=False):
         shared += [r['body'] for r in c.execute('SELECT body FROM meal_plans WHERE user_id IN (SELECT id FROM users WHERE home_id=? AND id<>?)', (u['home_id'], uid))]
         shared += [r['body'] for r in c.execute('SELECT l.body FROM grocery_lines l JOIN grocery_lists g ON g.id=l.list_id JOIN users owner ON owner.id=g.user_id WHERE owner.home_id=? AND owner.id<>?', (u['home_id'], uid))]
         shared += [r['body'] for r in c.execute('SELECT body FROM personal_recipes WHERE owner_id IN (SELECT id FROM users WHERE home_id=? AND id<>?)', (u['home_id'], uid))]
+        shared += [r['body'] for r in c.execute('SELECT body FROM storage_boxes WHERE home_id=?', (u['home_id'],))]
         media = c.execute('SELECT id FROM media WHERE user_id=?', (uid,)).fetchall()
         removable = [r['id'] for r in media if not any('/media/' + r['id'] + '.jpg' in body for body in shared)]
         for mid in removable:

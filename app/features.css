@@ -47,3 +47,13 @@ dialog{border:1px solid #dce6d5;border-radius:18px;padding:24px;max-width:620px;
 .grocery-store-card { padding: 12px; border: 1px solid var(--line); border-radius: 12px; margin: 8px 0; }
 .grocery-store-icon { width: 32px; height: 32px; object-fit: contain; }
 .grocery-price-line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(7em, 11em); gap: 8px; align-items: center; margin: 8px 0; }
+
+.storage-filters,.storage-admin,.storage-item-fields{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));margin:12px 0}
+.storage-filters label,.storage-admin label,.storage-item-fields label{display:grid;gap:5px}
+.storage-card,.storage-admin form,.storage-item-fields{border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;min-width:0}
+.storage-card h4,.storage-card p,.storage-contents p{margin:4px 0}
+.storage-label{max-width:min(100%,220px);max-height:180px;object-fit:contain;border-radius:8px}
+.storage-contents li{margin:6px 0}
+#storage .ops-table-wrap{overflow:auto}
+#storage table{border-collapse:collapse;width:100%;font-size:14px}
+#storage th,#storage td{text-align:left;padding:8px;border-bottom:1px solid var(--line);min-width:5em}

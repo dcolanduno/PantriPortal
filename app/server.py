@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.20.2'
+APP_VERSION='0.21.0'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS home_locations(home_id TEXT,mode TEXT,name TEXT COLLA
  DB.chmod(0o600)
  ops.initialize(globals())
  recovery.initialize(globals())
+ with db() as c:c.executescript(storage_ops.SCHEMA)
  kitchen.initialize(globals())
  medicine.initialize(globals())
 def limit(key,n,seconds):
@@ -715,6 +716,7 @@ class Handler(BaseHTTPRequestHandler):
   if ops.handle(self,p,q,u):return
   import mobile_ops
   if mobile_ops.handle(self,u,p,globals()):return
+  if storage_ops.handle(self,u,p,globals()):return
   if kitchen.handle(self,u,p,q):return
   if medicine.handle(self,u,p,q):return
   if p=='/api/home' and self.command=='GET':
@@ -1133,6 +1135,7 @@ class Handler(BaseHTTPRequestHandler):
 import admin_ops as ops
 import account_recovery as recovery
 import kitchen_ops as kitchen
+import storage_ops
 import medicine_ops as medicine
 if __name__=='__main__':
  init();recovery.retry_alerts(globals());print('Pantry Portal ready at http://127.0.0.1:'+str(PORT),flush=True);ThreadingHTTPServer(('127.0.0.1',PORT),Handler).serve_forever()
