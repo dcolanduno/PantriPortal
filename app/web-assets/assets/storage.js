@@ -198,7 +198,7 @@
   current=box;boxForm.reset();
   $('#storage-box-details').open=false;$('#storage-edit-contents').open=false;
   $('#storage-edit-contents').hidden=!box;
-  $('#storage-save-box').classList.toggle('primary',!!box);
+  $('#storage-save-box').className=box?'primary':'secondary';
   $('#storage-save-add').hidden=!!box;
   $('#storage-box-title').textContent=box?'Edit storage box':'New storage box';
   boxForm.elements.room_id.replaceChildren(...options(data.rooms,'Choose a room'));
