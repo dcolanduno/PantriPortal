@@ -1,7 +1,7 @@
 (function(){
  'use strict';
  const bridge=window.PantryAdminBridge;
- const empty=()=>({boxes:[],rooms:[],types:[],can_manage:false});
+ const empty=()=>({boxes:[],locations:[],types:[],can_manage:false});
  let data=empty(), inventory=[], current=null, image='', generation=0, owner='';
  const main=$('.main');
  $('.nav').insertAdjacentHTML('beforeend','<button type="button" data-page="storage"><span aria-hidden="true">📦</span> Storage</button>');
@@ -11,20 +11,20 @@
    <h3>Household storage</h3>
    <div class="kitchen-toolbar"><button type="button" class="primary" id="storage-add">New box</button>
    <button type="button" class="secondary" id="storage-quick-add">Add item to a box</button>
-   <button type="button" class="secondary" id="storage-new-room" hidden>New room</button></div>
+   <button type="button" class="secondary" id="storage-new-room" hidden>New location</button></div>
   </div>
   <p id="storage-status" role="status"></p>
   <div class="storage-browse"><label>Search storage<input id="storage-search" type="search" maxlength="200" placeholder="Item name, label code, or notes"></label>
   <label>View<select id="storage-view"><option value="boxes">Boxes</option><option value="stored">Stored items spreadsheet</option><option value="all">Household inventory spreadsheet</option></select></label></div>
   <details id="storage-filters-details"><summary>Filters and sorting</summary><div class="storage-filters">
-   <label>Room<select id="storage-room-filter"></select></label>
+   <label>Location<select id="storage-room-filter"></select></label>
    <label>Item type<select id="storage-type-filter"></select></label>
    <label>Handling<select id="storage-handling"><option value="">Any handling</option><option value="fragile">Fragile</option><option value="heat">Keep out of heat</option></select></label>
-   <label>Sort by<select id="storage-sort"><option value="room">Room, then box</option><option value="name">Name A–Z</option><option value="quantity">Quantity, highest first</option><option value="weight">Estimated weight, highest first</option><option value="updated">Recently updated</option></select></label>
+   <label>Sort by<select id="storage-sort"><option value="room">Location, then box</option><option value="name">Name A–Z</option><option value="quantity">Quantity, highest first</option><option value="weight">Estimated weight, highest first</option><option value="updated">Recently updated</option></select></label>
   </div></details>
   <div class="kitchen-toolbar"><button type="button" class="secondary" id="storage-export">Download filtered CSV</button><button type="button" class="secondary" id="storage-refresh">Refresh</button></div>
   <p id="storage-count" role="status"></p><div id="storage-results"></div>
-  <details id="storage-organize" hidden><summary>Manage rooms and item types</summary>
+  <details id="storage-organize" hidden><summary>Manage item types</summary>
    <div class="storage-admin" id="storage-admin-content"></div>
   </details>
  </div></section>
@@ -32,7 +32,7 @@
   <h2 id="storage-box-title">Storage box</h2><form id="storage-box-form">
    <div class="storage-filters">
     <label>Box name<input name="name" maxlength="120" required></label>
-    <label>Room<select name="room_id" required></select></label>
+    <label>Location<select name="location" required></select></label>
    </div>
    <details id="storage-box-details"><summary>Label, weight, and handling</summary><div class="storage-filters">
     <label>Label code<input name="code" maxlength="80" placeholder="e.g. GAR-014"></label>
@@ -60,16 +60,16 @@
   </form>
  </dialog>
  <dialog id="storage-room-dialog" class="kitchen-dialog" aria-labelledby="storage-room-title">
-  <h2 id="storage-room-title">New room</h2><form id="storage-new-room-form">
-   <label>Room name<input name="name" maxlength="80" required placeholder="e.g. Garage"></label>
+  <h2 id="storage-room-title">New location</h2><form id="storage-new-room-form">
+   <label>Location name<input name="name" maxlength="80" required placeholder="e.g. Garage"></label>
    <p id="storage-room-error" role="alert"></p>
-   <div class="kitchen-toolbar"><button type="button" class="secondary" id="storage-close-room">Cancel</button><button type="submit" class="primary">Create room and box</button></div>
+   <div class="kitchen-toolbar"><button type="button" class="secondary" id="storage-close-room">Cancel</button><button type="submit" class="primary">Create location and box</button></div>
   </form>
  </dialog>`);
 
  const section=$('#storage'), boxForm=$('#storage-box-form'), dialog=$('#storage-box-dialog');
  const filters=$$('#storage .storage-filters select, #storage .storage-browse input, #storage .storage-browse select');
- const rooms=()=>new Map(data.rooms.map(room=>[room.id,room.name]));
+ const places=()=>data.locations.map(name=>({id:name,name}));
  const types=()=>new Map(data.types.map(type=>[type.id,type.name]));
  const norm=value=>String(value??'').toLowerCase().normalize('NFD').replace(/\p{M}/gu,'');
  const matchText=(text,query)=>{
@@ -94,17 +94,17 @@
   if(records.some(record=>record.id===previous))select.value=previous;
  }
  function listRows(){
-  const roomNames=rooms(), typeNames=types(), query=$('#storage-search').value;
+  const typeNames=types(), query=$('#storage-search').value;
   const room=$('#storage-room-filter').value,type=$('#storage-type-filter').value,handling=$('#storage-handling').value;
   const view=$('#storage-view').value,sort=$('#storage-sort').value;
   const rows=data.boxes.flatMap(box=>{
-   if(room&&box.room_id!==room)return [];
-   const common={room:roomNames.get(box.room_id)||'',box,source:'Storage'};
+   if(room&&box.location!==room)return [];
+   const common={room:box.location,box,source:'Storage'};
    return (box.items.length?box.items:[null]).map((item,i)=>({...common,item,index:i+1,name:item?.name||box.name,category:typeNames.get(item?.type_id)||'',
     quantity:item?.quantity??null,fragile:box.fragile||item?.fragile,heat:box.heat||item?.heat,notes:item?.notes||''}));
   });
   if(view==='all'&&!handling)for(const item of inventory){
-   if(room&&norm(item.location)!==norm(roomNames.get(room))||type&&norm(item.category)!==norm(typeNames.get(type)))continue;
+   if(room&&norm(item.location)!==norm(room)||type&&norm(item.category)!==norm(typeNames.get(type)))continue;
    rows.push({name:item.name,room:item.location||'',category:item.category||'',
    quantity:item.qty,notes:item.notes||'',source:'Household inventory',unit:item.unit,updated:item.updated});
   }
@@ -154,8 +154,8 @@
  }
  function drawAdmin(){
   $('#storage-organize').hidden=!data.can_manage;
-  $('#storage-admin-content').innerHTML=data.can_manage?['rooms','types'].map(kind=>`<div><h4>${kind==='rooms'?'Rooms':'Item types'}</h4>
-   <form data-storage-taxonomy="${kind}"><label>Name<input name="name" maxlength="80" required></label><label>Description<input name="detail" maxlength="500"></label><button type="submit" class="primary">Add ${kind==='rooms'?'room':'item type'}</button></form>
+  $('#storage-admin-content').innerHTML=data.can_manage?['types'].map(kind=>`<div><h4>Item types</h4>
+   <form data-storage-taxonomy="${kind}"><label>Name<input name="name" maxlength="80" required></label><label>Description<input name="detail" maxlength="500"></label><button type="submit" class="primary">Add item type</button></form>
    ${data[kind].map(record=>`<form data-storage-taxonomy="${kind}" data-id="${record.id}"><label>Name<input name="name" maxlength="80" required value="${esc(record.name)}"></label><label>Description<input name="detail" maxlength="500" value="${esc(record.detail)}"></label><div class="kitchen-toolbar"><button type="submit" class="secondary">Save</button><button type="button" class="secondary" data-storage-remove-taxonomy>Remove</button></div></form>`).join('')}</div>`).join(''):'';
  }
  async function load(){
@@ -166,13 +166,13 @@
    const [result,items]=await Promise.all([bridge.api('storage'),bridge.api('items')]);
    if(token!==generation)return;
    data=result;inventory=items.items;
-   selectOptions($('#storage-room-filter'),data.rooms,'All rooms');
+   selectOptions($('#storage-room-filter'),places(),'All locations');
    selectOptions($('#storage-type-filter'),data.types,'All types');
-   $('#storage-add').disabled=!data.rooms.length&&!data.can_manage;
+   $('#storage-add').disabled=false;
    $('#storage-quick-add').disabled=!data.boxes.length;
-   $('#storage-new-room').hidden=!data.can_manage;
-   $('#storage-status').textContent=data.rooms.length?'':data.can_manage?'Create your first room to start organizing boxes.':'Ask a household administrator to create a room.';
-   if(!data.rooms.length&&data.can_manage)$('#storage-organize').open=true;
+   $('#storage-new-room').hidden=false;
+   $('#storage-status').textContent='';
+
    drawAdmin();draw();
   }catch(error){if(token===generation)$('#storage-status').textContent=error.message}
  }
@@ -201,35 +201,35 @@
   $('#storage-save-box').className=box?'primary':'secondary';
   $('#storage-save-add').hidden=!!box;
   $('#storage-box-title').textContent=box?'Edit storage box':'New storage box';
-  boxForm.elements.room_id.replaceChildren(...options(data.rooms,'Choose a room'));
-  for(const key of ['name','room_id','code','weight','notes'])boxForm.elements[key].value=box?.[key]??'';
-  if(!box&&data.rooms.length===1)boxForm.elements.room_id.value=data.rooms[0].id;
+  boxForm.elements.location.replaceChildren(...options(places(),'Choose a location'));
+  for(const key of ['name','location','code','weight','notes'])boxForm.elements[key].value=box?.[key]??'';
+  if(!box&&places().length===1)boxForm.elements.location.value=places()[0].id;
   boxForm.elements.weight_unit.value=box?.weight_unit||'lb';
   for(const key of ['fragile','heat'])boxForm.elements[key].checked=!!box?.[key];
   $('#storage-item-editor').replaceChildren();for(const item of box?.items||[])itemEditor(item);
   setImage(box?.image||'');$('#storage-box-error').textContent='';dialog.showModal();
  }
- $('[data-page=storage]').onclick=()=>{if(!bridge.current()){bridge.openAccount();return}goto('storage');$('#page-title').textContent='Storage';$('#page-sub').textContent='Find rooms, boxes, and household belongings.';load()};
+ $('[data-page=storage]').onclick=()=>{if(!bridge.current()){bridge.openAccount();return}goto('storage');$('#page-title').textContent='Storage';$('#page-sub').textContent='Find locations, boxes, and household belongings.';load()};
  $('#storage-refresh').onclick=load;
  const roomDialog=$('#storage-room-dialog'),quickDialog=$('#storage-item-dialog'),quickForm=$('#storage-quick-form');
  function openRoom(){
   $('#storage-new-room-form').reset();$('#storage-room-error').textContent='';roomDialog.showModal();
  }
- $('#storage-add').onclick=()=>data.rooms.length?openBox():openRoom();
+ $('#storage-add').onclick=()=>places().length?openBox():openRoom();
  $('#storage-new-room').onclick=openRoom;
  $('#storage-close-room').onclick=()=>roomDialog.close();
  $('#storage-new-room-form').onsubmit=async event=>{
   event.preventDefault();const button=event.submitter;button.disabled=true;
   try{
-   const result=await bridge.api('storage/rooms','POST',{name:event.target.elements.name.value});
+   const result=await bridge.api('locations','POST',{name:event.target.elements.name.value,mode:'home'});
+   await window.PantryRefreshLocations();
    roomDialog.close();await load();
-   if(data.rooms.some(room=>room.id===result.id)){openBox();boxForm.elements.room_id.value=result.id}
+   if(places().some(room=>room.id===result.location.name)){openBox();boxForm.elements.location.value=result.location.name}
   }catch(error){$('#storage-room-error').textContent=error.message}
   finally{button.disabled=false}
  };
  function openQuickItem(box=''){
-  const names=rooms();
-  quickForm.elements.box.replaceChildren(...options(data.boxes.map(b=>({...b,name:`${names.get(b.room_id)||''} · ${b.name}${b.code?' · '+b.code:''}`})),'Choose a box'));
+  quickForm.elements.box.replaceChildren(...options(data.boxes.map(b=>({...b,name:`${b.location} · ${b.name}${b.code?' · '+b.code:''}`})),'Choose a box'));
   quickForm.elements.box.value=box||(data.boxes.length===1?data.boxes[0].id:'');
   const target=$('#storage-quick-fields');target.replaceChildren();itemEditor({},target);
   $('#storage-item-message').textContent='';quickDialog.showModal();
@@ -267,7 +267,7 @@
   const form=boxForm.elements;
   const body={revision:current?.revision,image,weight:form.weight.value?form.weight.valueAsNumber:null,
    fragile:form.fragile.checked,heat:form.heat.checked,items:[]};
-  for(const key of ['name','room_id','code','weight_unit','notes'])body[key]=form[key].value;
+  for(const key of ['name','location','code','weight_unit','notes'])body[key]=form[key].value;
   for(const row of $('#storage-item-editor').children){
    const field=name=>row.querySelector('[name="'+name+'"]');
    body.items.push({name:field('item_name').value,quantity:field('quantity').valueAsNumber,type_id:field('type_id').value,

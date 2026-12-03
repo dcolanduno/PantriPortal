@@ -10,7 +10,7 @@
   }).catch(()=>{versionLabel.textContent='Version unavailable'});
  }
  if(window.PP_RUN_APP===false)return;
- for(const name of ['mode-data.js','web-assets/assets/recipe-search.js','app.js','features.js','modes.js','admin.js','home-sections.js','kitchen.js','prescription-label.js','medicine.js','prescription-scan.js','medicine-benefits.js','web-assets/assets/storage.js','navigation.js']){
+ for(const name of ['mode-data.js','web-assets/assets/recipe-search.js','app.js','features.js','modes.js','admin.js','home-sections.js','kitchen.js','prescription-label.js','medicine.js','prescription-scan.js','medicine-benefits.js','web-assets/assets/storage.js','web-assets/assets/pantry.js','web-assets/assets/sortable-tables.js','navigation.js']){
   await new Promise((resolve,reject)=>{
    const script=document.createElement('script');
    script.src='/'+name+(assetVersion?'?v='+assetVersion:'');script.onload=resolve;script.onerror=reject;

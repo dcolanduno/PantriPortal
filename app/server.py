@@ -9,7 +9,7 @@ from datetime import date
 from PIL import Image,ImageOps
 
 ROOT=Path(__file__).resolve().parent
-APP_VERSION='0.21.2'
+APP_VERSION='0.21.3'
 DATA=Path(os.environ.get('PANTRY_DATA',str(ROOT.parent/'work/runtime')));DATA.mkdir(parents=True,exist_ok=True)
 MEDIA=DATA/'media';MEDIA.mkdir(exist_ok=True);DB=DATA/'inventory.sqlite3'
 ORIGINS={'https://www.pantriportal.com','https://pantriportal.com','https://68.168.30.142'}
@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS home_locations(home_id TEXT,mode TEXT,name TEXT COLLA
  DB.chmod(0o600)
  ops.initialize(globals())
  recovery.initialize(globals())
- with db() as c:c.executescript(storage_ops.SCHEMA)
+ with db() as c:storage_ops.initialize(c)
  kitchen.initialize(globals())
  medicine.initialize(globals())
 def limit(key,n,seconds):
@@ -99,7 +99,7 @@ def safe_image(s):
 def clean(d):
  if not isinstance(d,dict):raise Problem(400,'Each item must be an object.')
  result={}
- fields={'home_section':80,'name':160,'brand':160,'category':120,'location':80,'unit':40,'store':120,'storage':80,'bestBy':10,'barcode':14,'weight':80,'food_type':120,'notes':1500,'image':1500,'image_source':120,'source_url':400,'ingredients':3000,'allergens':1000}
+ fields={'home_section':80,'name':160,'brand':160,'category':120,'location':80,'unit':40,'store':120,'storage':80,'bestBy':10,'barcode':14,'weight':80,'food_type':120,'notes':1500,'image':1500,'image_source':120,'source_url':400,'ingredients':3000,'allergens':1000,'calories_per_serving':12,'serving_size':80}
  for k,maxlen in fields.items():
   v=d.get(k,'')
   if not isinstance(v,str) or len(v)>maxlen:raise Problem(400,'Invalid '+k.replace('_',' ')+'.')
@@ -747,7 +747,7 @@ class Handler(BaseHTTPRequestHandler):
   if p=='/api/locations' and self.command=='POST':
    d=self.body();mode=d.get('mode');name=d.get('name','')
    if mode not in ('kitchen','home') or not isinstance(name,str) or not 1<=len(name.strip())<=80:raise Problem(400,'Enter a location name (1–80 characters) and choose a home mode.')
-   name=name.strip();defaults={'kitchen':('Pantry','Refrigerator','Freezer','Other'),'home':('Bathroom','Utility closet','Laundry room','Garage','Other')}
+   name=name.strip();defaults=storage_ops.DEFAULT_LOCATIONS
    if norm(name) in {norm(x) for values in defaults.values() for x in values}:raise Problem(409,'That location is already included by default.')
    with db() as c:
     old=c.execute('SELECT mode,name FROM home_locations WHERE home_id=? AND name=?',(u['home_id'],name)).fetchone()
@@ -764,6 +764,8 @@ class Handler(BaseHTTPRequestHandler):
     if not row:raise Problem(404,'Custom location not found.')
     rows=c.execute('SELECT body FROM items WHERE user_id IN (SELECT id FROM users WHERE home_id=? AND approved=1)',(u['home_id'],)).fetchall()
     count=sum(1 for item in rows if (('kitchen' if json.loads(item['body']).get('is_food',True) else 'home')==mode and json.loads(item['body']).get('location','')==row['name']))
+    if c.execute('SELECT 1 FROM storage_location_boxes WHERE home_id=? AND location=?',(u['home_id'],row['name'])).fetchone():
+     raise Problem(409,'Move the storage boxes to another location before removing this location.')
     if count:raise Problem(409,f"Move the {count} item(s) out of {row['name']} before removing this location.")
     c.execute('DELETE FROM home_locations WHERE home_id=? AND mode=? AND name=?',(u['home_id'],mode,row['name']));record_activity(c,u,None,'location_removed',f"Removed {mode} location {row['name']}")
    return self.send(200,{'ok':True})

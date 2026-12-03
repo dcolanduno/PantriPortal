@@ -22,7 +22,7 @@
  const recipeLink=nav.querySelector('[data-page=recipes]');
  recipeLink.textContent='Recipes';
  recipeLink.onclick=()=>{if(activeMode==='home')$('.mode-switch [data-mode=kitchen]').click();goto('recipes')};
- nav.append(organize,document.getElementById('kitchen-nav'),recipeLink,entry,account);
+ nav.append(organize,nav.querySelector('[data-page=pantry]'),document.getElementById('kitchen-nav'),recipeLink,entry,account);
  function close(except){for(const menu of [organize,account])if(menu!==except)menu.open=false}
  function sync(){
   const u=bridge.current(),admin=document.getElementById('admin-nav');

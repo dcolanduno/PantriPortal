@@ -5,25 +5,46 @@ import re
 import secrets
 import time
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS storage_rooms (
- id TEXT PRIMARY KEY, home_id TEXT NOT NULL REFERENCES homes(id),
- name TEXT NOT NULL COLLATE NOCASE, detail TEXT NOT NULL,
- UNIQUE(home_id,name)
-);
-CREATE TABLE IF NOT EXISTS storage_types (
- id TEXT PRIMARY KEY, home_id TEXT NOT NULL REFERENCES homes(id),
- name TEXT NOT NULL COLLATE NOCASE, detail TEXT NOT NULL,
- UNIQUE(home_id,name)
-);
-CREATE TABLE IF NOT EXISTS storage_boxes (
- id TEXT PRIMARY KEY, home_id TEXT NOT NULL REFERENCES homes(id),
- room_id TEXT NOT NULL REFERENCES storage_rooms(id), code TEXT COLLATE NOCASE,
- body TEXT NOT NULL, revision TEXT NOT NULL, updated REAL NOT NULL,
- UNIQUE(home_id,code)
-);
-CREATE INDEX IF NOT EXISTS storage_boxes_home ON storage_boxes(home_id,room_id);
-"""
+DEFAULT_LOCATIONS = {
+    'kitchen': ('Pantry','Refrigerator','Freezer','Other'),
+    'home': ('Bathroom','Closet','Medicine cabinet','Utility closet','Laundry room','Garage','Workshop','Other'),
+}
+
+
+def locations(c, home):
+    names = {name.casefold(): name for values in DEFAULT_LOCATIONS.values() for name in values}
+    for row in c.execute('SELECT name FROM home_locations WHERE home_id=? ORDER BY name', (home,)):
+        names.setdefault(row['name'].casefold(), row['name'])
+    for row in c.execute("SELECT DISTINCT json_extract(i.body,'$.location') AS name FROM items i JOIN users u ON u.id=i.user_id WHERE u.home_id=? AND u.approved=1", (home,)):
+        if isinstance(row['name'], str) and row['name'].strip():
+            names.setdefault(row['name'].casefold(), row['name'])
+    return names
+
+
+def initialize(c):
+    c.execute('BEGIN IMMEDIATE')
+    c.execute("""CREATE TABLE IF NOT EXISTS storage_types (
+        id TEXT PRIMARY KEY, home_id TEXT NOT NULL REFERENCES homes(id),
+        name TEXT NOT NULL COLLATE NOCASE, detail TEXT NOT NULL, UNIQUE(home_id,name))""")
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='storage_location_boxes'").fetchone():
+        return
+    c.execute("""CREATE TABLE storage_location_boxes (
+        id TEXT PRIMARY KEY, home_id TEXT NOT NULL REFERENCES homes(id),
+        location TEXT NOT NULL COLLATE NOCASE, code TEXT COLLATE NOCASE,
+        body TEXT NOT NULL, revision TEXT NOT NULL, updated REAL NOT NULL, UNIQUE(home_id,code))""")
+    c.execute('CREATE INDEX storage_location_boxes_home ON storage_location_boxes(home_id,location)')
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='storage_boxes'").fetchone():
+        return
+    # Keep the prior tables available for release recovery. Only the shared location
+    # and the replacement box table are used by the application after this migration.
+    for room in c.execute('SELECT home_id,name FROM storage_rooms ORDER BY rowid').fetchall():
+        home,name=room['home_id'],room['name']
+        if name.casefold() not in locations(c,home):
+            c.execute('INSERT INTO home_locations VALUES(?,?,?,?)',(home,'home',name,time.time()))
+    for row in c.execute('SELECT b.*,r.name AS room FROM storage_boxes b JOIN storage_rooms r ON r.id=b.room_id').fetchall():
+        name=locations(c,row['home_id'])[row['room'].casefold()]
+        c.execute('INSERT INTO storage_location_boxes VALUES(?,?,?,?,?,?,?)',
+                  (row['id'],row['home_id'],name,row['code'],row['body'],row['revision'],row['updated']))
 
 
 def handle(h, u, path, api):
@@ -50,15 +71,15 @@ def handle(h, u, path, api):
         return value
 
     def box_json(row):
-        return dict(json.loads(row['body']), id=row['id'], room_id=row['room_id'],
+        return dict(json.loads(row['body']), id=row['id'], location=row['location'],
                     code=row['code'] or '', revision=row['revision'], updated=row['updated'])
 
     if tail == '' and method == 'GET':
         with api['db']() as c:
-            rooms = [dict(r) for r in c.execute('SELECT id,name,detail FROM storage_rooms WHERE home_id=? ORDER BY name', (home,))]
+            places = sorted(locations(c,home).values(), key=str.casefold)
             types = [dict(r) for r in c.execute('SELECT id,name,detail FROM storage_types WHERE home_id=? ORDER BY name', (home,))]
-            boxes = [box_json(r) for r in c.execute('SELECT * FROM storage_boxes WHERE home_id=? ORDER BY updated DESC', (home,))]
-        h.send(200, {'rooms': rooms, 'types': types, 'boxes': boxes, 'can_manage': admin})
+            boxes = [box_json(r) for r in c.execute('SELECT * FROM storage_location_boxes WHERE home_id=? ORDER BY updated DESC', (home,))]
+        h.send(200, {'locations': places, 'types': types, 'boxes': boxes, 'can_manage': admin})
         return True
 
     def clean_item(entry, types):
@@ -81,20 +102,20 @@ def handle(h, u, path, api):
         identifier = append_route[1]
         with api['db']() as c:
             c.execute('BEGIN IMMEDIATE')
-            row = c.execute('SELECT body FROM storage_boxes WHERE id=? AND home_id=?', (identifier, home)).fetchone()
+            row = c.execute('SELECT body FROM storage_location_boxes WHERE id=? AND home_id=?', (identifier, home)).fetchone()
             if not row:
                 fail(404, 'Storage box not found.')
             box = json.loads(row['body'])
             if len(box['items']) >= 150:
                 fail(409, 'This box already has 150 item rows.')
             box['items'].append(clean_item(entry, type_ids(c)))
-            c.execute('UPDATE storage_boxes SET body=?,revision=?,updated=? WHERE id=?',
+            c.execute('UPDATE storage_location_boxes SET body=?,revision=?,updated=? WHERE id=?',
                       (json.dumps(box, ensure_ascii=False), secrets.token_hex(16), time.time(), identifier))
             api['record_activity'](c, u, None, 'storage.item.added', 'An item was added to a storage box')
         h.send(201, {'id': identifier})
         return True
 
-    route = re.fullmatch(r'/(rooms|types|boxes)(?:/([a-f0-9]{24}))?', tail)
+    route = re.fullmatch(r'/(types|boxes)(?:/([a-f0-9]{24}))?', tail)
     if not route:
         fail(404, 'Storage route not found.')
     kind, identifier = route.groups()
@@ -111,7 +132,7 @@ def handle(h, u, path, api):
                 fail(400, 'Upload a label photo from this household.')
             h.check_image_owner(image, u)
 
-    table = {'rooms': 'storage_rooms', 'types': 'storage_types', 'boxes': 'storage_boxes'}[kind]
+    table = {'types': 'storage_types', 'boxes': 'storage_location_boxes'}[kind]
     with api['db']() as c:
         c.execute('BEGIN IMMEDIATE')
         row = c.execute(f'SELECT * FROM {table} WHERE home_id=? AND id=?', (home, identifier)).fetchone() if identifier else None
@@ -120,10 +141,7 @@ def handle(h, u, path, api):
         identifier = identifier or secrets.token_hex(12)
         if kind != 'boxes':
             if method == 'DELETE':
-                if kind == 'rooms':
-                    in_use = c.execute('SELECT 1 FROM storage_boxes WHERE home_id=? AND room_id=?', (home, identifier)).fetchone()
-                else:
-                    in_use = c.execute("SELECT 1 FROM storage_boxes, json_each(body,'$.items') WHERE home_id=? AND json_extract(value,'$.type_id')=?", (home, identifier)).fetchone()
+                in_use = c.execute("SELECT 1 FROM storage_location_boxes, json_each(body,'$.items') WHERE home_id=? AND json_extract(value,'$.type_id')=?", (home, identifier)).fetchone()
                 if in_use:
                     fail(409, 'Move the boxes or reassign the items before removing this entry.')
                 c.execute(f'DELETE FROM {table} WHERE id=? AND home_id=?', (identifier, home))
@@ -142,13 +160,14 @@ def handle(h, u, path, api):
             if row and data.get('revision') != row['revision']:
                 fail(409, 'This box changed. Reopen it before editing.')
             if method == 'DELETE':
-                c.execute('DELETE FROM storage_boxes WHERE id=?', (identifier,))
+                c.execute('DELETE FROM storage_location_boxes WHERE id=?', (identifier,))
             else:
-                room = text(data.get('room_id'), 'room', 24, True)
-                if not c.execute('SELECT 1 FROM storage_rooms WHERE id=? AND home_id=?', (room, home)).fetchone():
-                    fail(400, 'Choose a room from this household.')
+                requested = text(data.get('location'), 'location', 120, True)
+                location = locations(c,home).get(requested.casefold())
+                if not location:
+                    fail(400, 'Choose a shared location from this household.')
                 code = text(data.get('code', ''), 'label code', 80) or None
-                if code and c.execute('SELECT 1 FROM storage_boxes WHERE home_id=? AND code=? AND id<>?', (home, code, identifier)).fetchone():
+                if code and c.execute('SELECT 1 FROM storage_location_boxes WHERE home_id=? AND code=? AND id<>?', (home, code, identifier)).fetchone():
                     fail(409, 'A box already uses this label code.')
                 entries = data.get('items', [])
                 if not isinstance(entries, list) or len(entries) > 150 or any(not isinstance(entry, dict) for entry in entries):
@@ -162,13 +181,13 @@ def handle(h, u, path, api):
                         'weight': None if weight is None else amount(weight, 'box weight', 100000),
                         'weight_unit': 'kg' if data.get('weight_unit') == 'kg' else 'lb',
                         'fragile': data.get('fragile') is True, 'heat': data.get('heat') is True}
-                values = (room, code, json.dumps(body, ensure_ascii=False), secrets.token_hex(16), time.time())
+                values = (location, code, json.dumps(body, ensure_ascii=False), secrets.token_hex(16), time.time())
                 if row:
-                    c.execute('UPDATE storage_boxes SET room_id=?,code=?,body=?,revision=?,updated=? WHERE id=?', (*values, identifier))
+                    c.execute('UPDATE storage_location_boxes SET location=?,code=?,body=?,revision=?,updated=? WHERE id=?', (*values, identifier))
                 else:
-                    if c.execute('SELECT count(*) FROM storage_boxes WHERE home_id=?', (home,)).fetchone()[0] >= 500:
+                    if c.execute('SELECT count(*) FROM storage_location_boxes WHERE home_id=?', (home,)).fetchone()[0] >= 500:
                         fail(409, 'This household has reached the limit of 500 boxes.')
-                    c.execute('INSERT INTO storage_boxes VALUES(?,?,?,?,?,?,?)', (identifier, home, *values))
+                    c.execute('INSERT INTO storage_location_boxes VALUES(?,?,?,?,?,?,?)', (identifier, home, *values))
         api['record_activity'](c, u, None, 'storage.' + method.lower(), f'Storage {kind} changed')
     h.send(201 if method == 'POST' else 200, {'id': identifier})
     return True
