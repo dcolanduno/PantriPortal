@@ -29,6 +29,10 @@ class StorageTests(unittest.TestCase):
         request('/boxes','POST',box,400,outsider,other)
         request('/boxes/'+identifier,'PUT',dict(box,revision=stored['revision'],name='Moved contents'))
         request('/boxes/'+identifier,'PUT',dict(box,revision=stored['revision']),409)
+        item={'name':'Mugs','quantity':4,'type_id':category}
+        request('/boxes/'+identifier+'/items','POST',item,404,outsider,other)
+        request('/boxes/'+identifier+'/items','POST',item,201)
+        self.assertEqual([item['name'] for item in request()['boxes'][0]['items']],['Dinner plates','Mugs'])
         new_revision = request()['boxes'][0]['revision']
         request('/boxes/'+identifier,'DELETE',{'revision':new_revision})
         request('/rooms/'+room,'DELETE',{})

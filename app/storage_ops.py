@@ -61,6 +61,39 @@ def handle(h, u, path, api):
         h.send(200, {'rooms': rooms, 'types': types, 'boxes': boxes, 'can_manage': admin})
         return True
 
+    def clean_item(entry, types):
+        if not isinstance(entry, dict):
+            fail(400, 'Enter a valid item.')
+        category = text(entry.get('type_id', ''), 'item type', 24)
+        if category and category not in types:
+            fail(400, 'Choose an item type from this household.')
+        return {'name': text(entry.get('name'), 'item name', 120, True),
+                'quantity': amount(entry.get('quantity'), 'item quantity', 100000),
+                'type_id': category, 'notes': text(entry.get('notes', ''), 'item notes', 500),
+                'fragile': entry.get('fragile') is True, 'heat': entry.get('heat') is True}
+
+    def type_ids(c):
+        return {r[0] for r in c.execute('SELECT id FROM storage_types WHERE home_id=?', (home,))}
+
+    append_route = re.fullmatch(r'/boxes/([a-f0-9]{24})/items', tail)
+    if append_route and method == 'POST':
+        entry = h.body()
+        identifier = append_route[1]
+        with api['db']() as c:
+            c.execute('BEGIN IMMEDIATE')
+            row = c.execute('SELECT body FROM storage_boxes WHERE id=? AND home_id=?', (identifier, home)).fetchone()
+            if not row:
+                fail(404, 'Storage box not found.')
+            box = json.loads(row['body'])
+            if len(box['items']) >= 150:
+                fail(409, 'This box already has 150 item rows.')
+            box['items'].append(clean_item(entry, type_ids(c)))
+            c.execute('UPDATE storage_boxes SET body=?,revision=?,updated=? WHERE id=?',
+                      (json.dumps(box, ensure_ascii=False), secrets.token_hex(16), time.time(), identifier))
+            api['record_activity'](c, u, None, 'storage.item.added', 'An item was added to a storage box')
+        h.send(201, {'id': identifier})
+        return True
+
     route = re.fullmatch(r'/(rooms|types|boxes)(?:/([a-f0-9]{24}))?', tail)
     if not route:
         fail(404, 'Storage route not found.')
@@ -120,16 +153,8 @@ def handle(h, u, path, api):
                 entries = data.get('items', [])
                 if not isinstance(entries, list) or len(entries) > 150 or any(not isinstance(entry, dict) for entry in entries):
                     fail(400, 'A box can have up to 150 item rows.')
-                types = {r[0] for r in c.execute('SELECT id FROM storage_types WHERE home_id=?', (home,))}
-                items = []
-                for entry in entries:
-                    category = text(entry.get('type_id', ''), 'item type', 24)
-                    if category and category not in types:
-                        fail(400, 'Choose an item type from this household.')
-                    items.append({'name': text(entry.get('name'), 'item name', 120, True),
-                                  'quantity': amount(entry.get('quantity'), 'item quantity', 100000),
-                                  'type_id': category, 'notes': text(entry.get('notes', ''), 'item notes', 500),
-                                  'fragile': entry.get('fragile') is True, 'heat': entry.get('heat') is True})
+                types = type_ids(c)
+                items = [clean_item(entry, types) for entry in entries]
                 weight = data.get('weight')
                 body = {'name': text(data.get('name'), 'box name', 120, True),
                         'notes': text(data.get('notes', ''), 'box notes', 1000),
