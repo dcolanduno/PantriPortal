@@ -4,7 +4,7 @@
  const empty=()=>({boxes:[],rooms:[],types:[],can_manage:false});
  let data=empty(), inventory=[], current=null, image='', generation=0, owner='';
  const main=$('.main');
- $('.nav').insertAdjacentHTML('beforeend','<button type="button" data-page="storage">Storage</button>');
+ $('.nav').insertAdjacentHTML('beforeend','<button type="button" data-page="storage"><span aria-hidden="true">📦</span> Storage</button>');
  main.insertAdjacentHTML('beforeend',`
  <section id="storage" class="section"><div class="panel">
   <div class="storage-heading">
