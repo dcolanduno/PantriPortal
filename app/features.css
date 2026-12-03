@@ -70,3 +70,8 @@ dialog{border:1px solid #dce6d5;border-radius:18px;padding:24px;max-width:620px;
 #pantry-grid{overflow:auto}
 #pantry-grid table{border-collapse:collapse;width:100%;font-size:14px}
 #pantry-grid th,#pantry-grid td{padding:8px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+.sidebar .nav-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;line-height:1}
+@media(max-width:400px){.sidebar .nav>button,.sidebar .nav-dropdown summary{font-size:11px;gap:3px;padding-inline:3px}}
+.table-column-grip{font:inherit;color:inherit;background:transparent;border:0;padding:3px 5px;cursor:grab;touch-action:none}
+.table-column-grip:active{cursor:grabbing}
+.table-column-target{outline:2px dashed currentColor;outline-offset:-2px}

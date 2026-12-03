@@ -2,8 +2,9 @@
  'use strict';
  const nav=document.querySelector('.nav'),bridge=window.PantryAdminBridge;
  const home=nav.querySelector('[data-page="dashboard"]');home.textContent='⌂ Home';
- function dropdown(id,label){const d=document.createElement('details');d.className='nav-dropdown';d.id=id;d.innerHTML=`<summary aria-controls="${id}-panel" aria-expanded="false">${label}<span aria-hidden="true">⌄</span></summary><div class="nav-panel" id="${id}-panel"></div>`;return d}
- const organize=dropdown('organize-menu','Organize'),account=dropdown('account-menu','Account');
+ const icon=glyph=>`<span class="nav-icon" aria-hidden="true">${glyph}</span>`;
+ function dropdown(id,label,glyph){const d=document.createElement('details');d.className='nav-dropdown';d.id=id;d.innerHTML=`<summary aria-controls="${id}-panel" aria-expanded="false">${icon(glyph)}${label}<span aria-hidden="true">⌄</span></summary><div class="nav-panel" id="${id}-panel"></div>`;return d}
+ const organize=dropdown('organize-menu','Organize','🗂️'),account=dropdown('account-menu','Account','👤');
  for(const page of ['inventory','locations','storage','medicine'])organize.lastElementChild.append(nav.querySelector('[data-page="'+page+'"]'));
  account.classList.add('nav-account');
  for(const id of ['my-dashboard-nav','household-nav','admin-nav'])account.lastElementChild.append(document.getElementById(id));
@@ -20,9 +21,11 @@
  logout.onclick=()=>bridge.logout();
  account.lastElementChild.append(logout);
  const recipeLink=nav.querySelector('[data-page=recipes]');
- recipeLink.textContent='Recipes';
+ recipeLink.innerHTML=icon('📖')+'Recipes';
+ const pantryLink=nav.querySelector('[data-page=pantry]');
+ pantryLink.innerHTML=icon('🫙')+'Pantry';
  recipeLink.onclick=()=>{if(activeMode==='home')$('.mode-switch [data-mode=kitchen]').click();goto('recipes')};
- nav.append(organize,nav.querySelector('[data-page=pantry]'),document.getElementById('kitchen-nav'),recipeLink,entry,account);
+ nav.append(organize,pantryLink,document.getElementById('kitchen-nav'),recipeLink,entry,account);
  function close(except){for(const menu of [organize,account])if(menu!==except)menu.open=false}
  function sync(){
   const u=bridge.current(),admin=document.getElementById('admin-nav');
